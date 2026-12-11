@@ -1,12 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
+  ArrowUpDown,
   CheckCheck,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   Download,
   ExternalLink,
+  Flame,
   Inbox,
   Mail,
   MailOpen,
@@ -56,6 +58,11 @@ interface ItemSummary {
   published_at: number;
   is_read: number;
   is_starred: number;
+  rank_score: number | null;
+  rank_category: string;
+  rank_summary: string;
+  rank_important: number;
+  ranked_at: number | null;
 }
 
 interface ItemDetail extends ItemSummary {
@@ -67,16 +74,30 @@ interface Counts {
   all: number;
   unread: number;
   starred: number;
+  important: number;
+  unranked: number;
 }
 
 type Scope =
   | { type: "all" }
   | { type: "unread" }
   | { type: "starred" }
+  | { type: "important" }
   | { type: "folder"; folder: string }
   | { type: "feed"; feedId: number };
 
-type Filter = "all" | "unread" | "starred";
+type Filter = "all" | "unread" | "starred" | "important";
+type SortOrder = "newest" | "score";
+
+function scoreBadgeClass(score: number, important: boolean): string {
+  if (important || score >= 8) {
+    return "bg-amber-500/15 text-amber-500 border-amber-500/30";
+  }
+  if (score >= 6) {
+    return "bg-emerald-500/15 text-emerald-500 border-emerald-500/30";
+  }
+  return "bg-muted text-muted-foreground border-border";
+}
 
 function relativeTime(ms: number): string {
   if (!ms) return "";
@@ -123,6 +144,7 @@ export default function RssReader() {
   // Navigation & filter state
   const [scope, setScope] = useState<Scope>({ type: "all" });
   const [filter, setFilter] = useState<Filter>("all");
+  const [sort, setSort] = useState<SortOrder>("newest");
   const [searchInput, setSearchInput] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
   const [limit, setLimit] = useState(50);
@@ -159,13 +181,19 @@ export default function RssReader() {
     return () => clearTimeout(t);
   }, [searchInput]);
 
-  // Reset pagination when scope/filter/query changes
+  // Reset pagination when scope/filter/sort/query changes
   useEffect(() => {
     setLimit(50);
-  }, [scope, filter, debouncedQuery]);
+  }, [scope, filter, sort, debouncedQuery]);
 
   const effectiveFilter: Filter =
-    scope.type === "unread" ? "unread" : scope.type === "starred" ? "starred" : filter;
+    scope.type === "unread"
+      ? "unread"
+      : scope.type === "starred"
+        ? "starred"
+        : scope.type === "important"
+          ? "important"
+          : filter;
 
   // Queries
   const feedsQuery = useQuery({
@@ -178,12 +206,13 @@ export default function RssReader() {
   });
 
   const itemsQuery = useQuery({
-    queryKey: ["items", scope, effectiveFilter, debouncedQuery, limit],
+    queryKey: ["items", scope, effectiveFilter, sort, debouncedQuery, limit],
     queryFn: async () => {
       const query: Record<string, string> = { limit: String(limit) };
       if (scope.type === "feed") query.feedId = String(scope.feedId);
       else if (scope.type === "folder") query.folder = scope.folder;
       if (effectiveFilter !== "all") query.filter = effectiveFilter;
+      if (sort !== "newest") query.sort = sort;
       if (debouncedQuery) query.q = debouncedQuery;
 
       const r = await api.items.$get({ query });
@@ -203,7 +232,8 @@ export default function RssReader() {
   });
 
   const feeds = feedsQuery.data?.feeds ?? [];
-  const counts = itemsQuery.data?.counts ?? feedsQuery.data?.counts ?? { all: 0, unread: 0, starred: 0 };
+  const counts = itemsQuery.data?.counts ??
+    feedsQuery.data?.counts ?? { all: 0, unread: 0, starred: 0, important: 0, unranked: 0 };
   const items = itemsQuery.data?.items ?? [];
   const hasMore = itemsQuery.data?.hasMore ?? false;
   const selectedItem = itemDetailQuery.data?.item ?? null;
@@ -465,6 +495,7 @@ export default function RssReader() {
     if (scope.type === "all") return "All items";
     if (scope.type === "unread") return "Unread";
     if (scope.type === "starred") return "Starred";
+    if (scope.type === "important") return "Important";
     if (scope.type === "folder") return scope.folder;
     return feeds.find((f) => f.id === scope.feedId)?.title ?? "Feed";
   }, [feeds, scope]);
@@ -696,6 +727,7 @@ export default function RssReader() {
                 [
                   { id: "all", label: "All items", count: counts.all, icon: Inbox },
                   { id: "unread", label: "Unread", count: counts.unread, icon: Mail },
+                  { id: "important", label: "Important", count: counts.important, icon: Flame },
                   { id: "starred", label: "Starred", count: counts.starred, icon: Star },
                 ] as const
               ).map(({ id, label, count, icon: Icon }) => (
@@ -845,17 +877,32 @@ export default function RssReader() {
           <div className="space-y-2 border-b p-3 md:p-2.5">
             <div className="hidden md:flex items-center justify-between gap-2">
               <h2 className="truncate text-sm font-semibold">{listTitle}</h2>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="h-7 gap-1 px-2 text-xs text-muted-foreground"
-                disabled={markAllReadMutation.isPending}
-                onClick={() => markAllReadMutation.mutate()}
-                title="Mark all in view as read"
-              >
-                <CheckCheck className="size-3.5" />
-                Mark read
-              </Button>
+              <div className="flex items-center gap-1">
+                <Button
+                  variant={sort === "score" ? "secondary" : "ghost"}
+                  size="sm"
+                  className={cn(
+                    "h-7 gap-1 px-2 text-xs",
+                    sort === "score" ? "text-foreground" : "text-muted-foreground",
+                  )}
+                  onClick={() => setSort((s) => (s === "newest" ? "score" : "newest"))}
+                  title={sort === "score" ? "Sorted by rank score (click for newest)" : "Sorted by newest (click for top ranked)"}
+                >
+                  <ArrowUpDown className="size-3" />
+                  {sort === "score" ? "Top ranked" : "Newest"}
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 gap-1 px-2 text-xs text-muted-foreground"
+                  disabled={markAllReadMutation.isPending}
+                  onClick={() => markAllReadMutation.mutate()}
+                  title="Mark all in view as read"
+                >
+                  <CheckCheck className="size-3.5" />
+                  Mark read
+                </Button>
+              </div>
             </div>
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-1.5">
               <div className="relative flex-1">
@@ -877,7 +924,7 @@ export default function RssReader() {
                       type="button"
                       onClick={() => {
                         setFilter(f);
-                        if (scope.type === "unread" || scope.type === "starred") {
+                        if (scope.type === "unread" || scope.type === "starred" || scope.type === "important") {
                           setScope({ type: f });
                         }
                       }}
@@ -892,6 +939,16 @@ export default function RssReader() {
                     </button>
                   ))}
                 </div>
+                <Button
+                  variant={sort === "score" ? "secondary" : "ghost"}
+                  size="sm"
+                  className="md:hidden h-8 gap-1 px-2 text-xs text-muted-foreground shrink-0"
+                  onClick={() => setSort((s) => (s === "newest" ? "score" : "newest"))}
+                  aria-label="Toggle sort order"
+                >
+                  <ArrowUpDown className="size-3.5" />
+                  {sort === "score" ? "Top" : "New"}
+                </Button>
                 <Button
                   variant="ghost"
                   size="sm"
@@ -953,6 +1010,18 @@ export default function RssReader() {
                         <span className="flex-1 truncate font-medium text-foreground/75">
                           {item.feed_title}
                         </span>
+                        {item.rank_score !== null && (
+                          <span
+                            className={cn(
+                              "inline-flex shrink-0 items-center gap-0.5 rounded border px-1.5 py-0 text-[10px] font-semibold tabular-nums",
+                              scoreBadgeClass(item.rank_score, item.rank_important === 1),
+                            )}
+                            title={item.rank_category ? `${item.rank_category} · score ${item.rank_score}/10` : `Score ${item.rank_score}/10`}
+                          >
+                            {item.rank_important === 1 && <Flame className="size-2.5" />}
+                            {item.rank_score}
+                          </span>
+                        )}
                         {item.is_starred === 1 && (
                           <Star className="size-3 shrink-0 fill-amber-400 text-amber-400" />
                         )}
@@ -968,9 +1037,14 @@ export default function RssReader() {
                       >
                         {item.title}
                       </div>
-                      {item.summary && (
+                      {(item.rank_category || item.rank_summary || item.summary) && (
                         <div className="mt-1 line-clamp-2 text-xs leading-relaxed text-muted-foreground">
-                          {item.summary}
+                          {item.rank_category && (
+                            <span className="mr-1.5 inline-block rounded bg-foreground/5 px-1.5 py-0.5 text-[10px] font-medium text-foreground/80">
+                              {item.rank_category}
+                            </span>
+                          )}
+                          {item.rank_summary || item.summary}
                         </div>
                       )}
                     </button>
@@ -1112,6 +1186,36 @@ export default function RssReader() {
                       selectedItem.title
                     )}
                   </h1>
+                  {selectedItem.rank_score !== null && (
+                    <div className="mb-5 rounded-lg border bg-secondary/50 p-3.5 text-xs">
+                      <div className="mb-1.5 flex flex-wrap items-center gap-2">
+                        <span
+                          className={cn(
+                            "inline-flex items-center gap-1 rounded border px-2 py-0.5 font-semibold tabular-nums",
+                            scoreBadgeClass(selectedItem.rank_score, selectedItem.rank_important === 1),
+                          )}
+                        >
+                          {selectedItem.rank_important === 1 && <Flame className="size-3" />}
+                          {selectedItem.rank_score}/10
+                        </span>
+                        {selectedItem.rank_important === 1 && (
+                          <span className="rounded bg-amber-500/15 px-2 py-0.5 font-medium text-amber-500">
+                            Important
+                          </span>
+                        )}
+                        {selectedItem.rank_category && (
+                          <span className="rounded bg-foreground/5 px-2 py-0.5 font-medium text-foreground/80">
+                            {selectedItem.rank_category}
+                          </span>
+                        )}
+                      </div>
+                      {selectedItem.rank_summary && (
+                        <p className="leading-relaxed text-foreground/90">
+                          {selectedItem.rank_summary}
+                        </p>
+                      )}
+                    </div>
+                  )}
                   <div
                     className="rss-prose"
                     dangerouslySetInnerHTML={{

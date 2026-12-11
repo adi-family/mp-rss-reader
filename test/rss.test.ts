@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { RssStore } from "../backend/src/lib/db.ts";
-import { buildOpml, parseOpml } from "../backend/src/lib/opml.ts";
-import { discoverFeedsFromHtml, parseFeed } from "../backend/src/lib/parser.ts";
-import { decodeEntities, htmlToExcerpt, sanitizeHtml } from "../backend/src/lib/sanitize.ts";
+import { RssStore } from "../dashboards/rss-reader/backend/src/lib/db.ts";
+import { buildOpml, parseOpml } from "../dashboards/rss-reader/backend/src/lib/opml.ts";
+import { discoverFeedsFromHtml, parseFeed } from "../dashboards/rss-reader/backend/src/lib/parser.ts";
+import { decodeEntities, htmlToExcerpt, sanitizeHtml } from "../dashboards/rss-reader/backend/src/lib/sanitize.ts";
 
 describe("parser", () => {
   test("parses RSS 2.0 with CDATA, content:encoded, and entities", () => {
@@ -189,7 +189,7 @@ describe("db", () => {
         },
       ]);
       expect(second).toEqual({ inserted: 0, updated: 1 });
-      expect(store.counts()).toEqual({ all: 2, unread: 2, starred: 0 });
+      expect(store.counts()).toEqual({ all: 2, unread: 2, starred: 0, important: 0, unranked: 2 });
 
       const list = store.listItems({ feedId: feed.id });
       expect(list.items).toHaveLength(2);
@@ -197,7 +197,7 @@ describe("db", () => {
 
       const itemId = list.items[0]!.id;
       store.setItemState(itemId, { isRead: true, isStarred: true });
-      expect(store.counts()).toEqual({ all: 2, unread: 1, starred: 1 });
+      expect(store.counts()).toEqual({ all: 2, unread: 1, starred: 1, important: 0, unranked: 2 });
 
       const search = store.listItems({ q: "rust" });
       expect(search.items).toHaveLength(1);
@@ -207,7 +207,7 @@ describe("db", () => {
       expect(store.counts().unread).toBe(0);
 
       expect(store.deleteFeed(feed.id)).toBe(true);
-      expect(store.counts()).toEqual({ all: 0, unread: 0, starred: 0 });
+      expect(store.counts()).toEqual({ all: 0, unread: 0, starred: 0, important: 0, unranked: 0 });
     } finally {
       store.close();
     }

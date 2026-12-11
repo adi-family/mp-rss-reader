@@ -37,6 +37,11 @@ export interface ItemSummaryRow {
   published_at: number;
   is_read: number;
   is_starred: number;
+  rank_score: number | null;
+  rank_category: string;
+  rank_summary: string;
+  rank_important: number;
+  ranked_at: number | null;
 }
 
 export interface ItemDetailRow extends ItemSummaryRow {
@@ -44,10 +49,19 @@ export interface ItemDetailRow extends ItemSummaryRow {
   fetched_at: number;
 }
 
+export interface RankNewsInput {
+  score: number;
+  category: string;
+  summary: string;
+  important: boolean;
+}
+
 export interface Counts {
   all: number;
   unread: number;
   starred: number;
+  important: number;
+  unranked: number;
 }
 
 export function defaultDbPath(): string {
@@ -98,12 +112,35 @@ export class RssStore {
         fetched_at INTEGER NOT NULL,
         is_read INTEGER NOT NULL DEFAULT 0,
         is_starred INTEGER NOT NULL DEFAULT 0,
+        rank_score REAL,
+        rank_category TEXT NOT NULL DEFAULT '',
+        rank_summary TEXT NOT NULL DEFAULT '',
+        rank_important INTEGER NOT NULL DEFAULT 0,
+        ranked_at INTEGER,
         UNIQUE(feed_id, guid)
       );
 
       CREATE INDEX IF NOT EXISTS idx_items_feed_pub ON items(feed_id, published_at DESC);
       CREATE INDEX IF NOT EXISTS idx_items_read_pub ON items(is_read, published_at DESC);
       CREATE INDEX IF NOT EXISTS idx_items_starred_pub ON items(is_starred, published_at DESC);
+    `);
+
+    // Migrate existing databases that predate ranking columns.
+    const cols = new Set(
+      this.db
+        .query<{ name: string }, []>(`PRAGMA table_info(items)`)
+        .all()
+        .map((c) => c.name),
+    );
+    if (!cols.has("rank_score")) this.db.exec(`ALTER TABLE items ADD COLUMN rank_score REAL;`);
+    if (!cols.has("rank_category")) this.db.exec(`ALTER TABLE items ADD COLUMN rank_category TEXT NOT NULL DEFAULT '';`);
+    if (!cols.has("rank_summary")) this.db.exec(`ALTER TABLE items ADD COLUMN rank_summary TEXT NOT NULL DEFAULT '';`);
+    if (!cols.has("rank_important")) this.db.exec(`ALTER TABLE items ADD COLUMN rank_important INTEGER NOT NULL DEFAULT 0;`);
+    if (!cols.has("ranked_at")) this.db.exec(`ALTER TABLE items ADD COLUMN ranked_at INTEGER;`);
+
+    this.db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_items_rank_score ON items(rank_score DESC, published_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_items_rank_important ON items(rank_important, published_at DESC);
     `);
   }
 
@@ -260,17 +297,21 @@ export class RssStore {
         `SELECT
           COUNT(*) AS "all",
           COALESCE(SUM(CASE WHEN is_read = 0 THEN 1 ELSE 0 END), 0) AS unread,
-          COALESCE(SUM(CASE WHEN is_starred = 1 THEN 1 ELSE 0 END), 0) AS starred
+          COALESCE(SUM(CASE WHEN is_starred = 1 THEN 1 ELSE 0 END), 0) AS starred,
+          COALESCE(SUM(CASE WHEN rank_important = 1 THEN 1 ELSE 0 END), 0) AS important,
+          COALESCE(SUM(CASE WHEN rank_score IS NULL THEN 1 ELSE 0 END), 0) AS unranked
          FROM items`,
       )
       .get();
-    return row ?? { all: 0, unread: 0, starred: 0 };
+    return row ?? { all: 0, unread: 0, starred: 0, important: 0, unranked: 0 };
   }
 
   listItems(opts: {
     feedId?: number;
     folder?: string;
-    filter?: "all" | "unread" | "starred";
+    filter?: "all" | "unread" | "starred" | "important" | "unranked" | "ranked";
+    sort?: "newest" | "score";
+    category?: string;
     q?: string;
     limit?: number;
     offset?: number;
@@ -290,27 +331,45 @@ export class RssStore {
       where.push("i.is_read = 0");
     } else if (opts.filter === "starred") {
       where.push("i.is_starred = 1");
+    } else if (opts.filter === "important") {
+      where.push("i.rank_important = 1");
+    } else if (opts.filter === "unranked") {
+      where.push("i.rank_score IS NULL");
+    } else if (opts.filter === "ranked") {
+      where.push("i.rank_score IS NOT NULL");
+    }
+
+    if (opts.category && opts.category.trim()) {
+      where.push("LOWER(i.rank_category) = LOWER(?)");
+      params.push(opts.category.trim());
     }
 
     if (opts.q && opts.q.trim()) {
       const pattern = `%${opts.q.trim().toLowerCase()}%`;
-      where.push("(LOWER(i.title) LIKE ? OR LOWER(i.summary) LIKE ? OR LOWER(i.author) LIKE ? OR LOWER(f.title) LIKE ?)");
-      params.push(pattern, pattern, pattern, pattern);
+      where.push(
+        "(LOWER(i.title) LIKE ? OR LOWER(i.summary) LIKE ? OR LOWER(i.author) LIKE ? OR LOWER(f.title) LIKE ? OR LOWER(i.rank_category) LIKE ? OR LOWER(i.rank_summary) LIKE ?)",
+      );
+      params.push(pattern, pattern, pattern, pattern, pattern, pattern);
     }
 
     const limit = Math.min(Math.max(opts.limit ?? 50, 1), 200);
     const offset = Math.max(opts.offset ?? 0, 0);
     const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
+    const orderSql =
+      opts.sort === "score"
+        ? "ORDER BY (i.rank_score IS NULL) ASC, i.rank_score DESC, i.published_at DESC, i.id DESC"
+        : "ORDER BY i.published_at DESC, i.id DESC";
 
     const rows = this.db
       .query<ItemSummaryRow, Array<string | number>>(
         `SELECT
           i.id, i.feed_id, f.title AS feed_title, f.site_url AS feed_site_url, f.icon_url AS feed_icon_url,
-          i.guid, i.title, i.link, i.author, i.summary, i.published_at, i.is_read, i.is_starred
+          i.guid, i.title, i.link, i.author, i.summary, i.published_at, i.is_read, i.is_starred,
+          i.rank_score, i.rank_category, i.rank_summary, i.rank_important, i.ranked_at
          FROM items i
          JOIN feeds f ON f.id = i.feed_id
          ${whereSql}
-         ORDER BY i.published_at DESC, i.id DESC
+         ${orderSql}
          LIMIT ? OFFSET ?`,
       )
       .all(...params, limit + 1, offset);
@@ -326,13 +385,27 @@ export class RssStore {
           `SELECT
             i.id, i.feed_id, f.title AS feed_title, f.site_url AS feed_site_url, f.icon_url AS feed_icon_url,
             i.guid, i.title, i.link, i.author, i.summary, i.content_html, i.published_at, i.fetched_at,
-            i.is_read, i.is_starred
+            i.is_read, i.is_starred,
+            i.rank_score, i.rank_category, i.rank_summary, i.rank_important, i.ranked_at
            FROM items i
            JOIN feeds f ON f.id = i.feed_id
            WHERE i.id = ?`,
         )
         .get(id) ?? null
     );
+  }
+
+  rankItem(id: number, input: RankNewsInput): ItemDetailRow | null {
+    const now = Date.now();
+    const res = this.db
+      .query(
+        `UPDATE items
+         SET rank_score = ?, rank_category = ?, rank_summary = ?, rank_important = ?, ranked_at = ?
+         WHERE id = ?`,
+      )
+      .run(input.score, input.category.trim(), input.summary.trim(), input.important ? 1 : 0, now, id);
+    if (res.changes === 0) return null;
+    return this.getItem(id);
   }
 
   setItemState(id: number, state: { isRead?: boolean; isStarred?: boolean }): ItemDetailRow | null {

@@ -28,6 +28,13 @@ const itemStateSchema = z.object({
   isStarred: z.boolean().optional(),
 });
 
+const rankNewsSchema = z.object({
+  score: z.number().min(1).max(10),
+  category: z.string().trim().min(1).max(64),
+  summary: z.string().trim().min(1).max(1000),
+  important: z.boolean(),
+});
+
 const markAllReadSchema = z.object({
   feedId: z.number().int().positive().optional(),
   folder: z.string().optional(),
@@ -109,7 +116,17 @@ export const rssRoutes = new Hono()
     const feedId = feedIdRaw ? Number(feedIdRaw) : undefined;
     const folder = c.req.query("folder") || undefined;
     const filterRaw = c.req.query("filter") ?? "all";
-    const filter = filterRaw === "unread" || filterRaw === "starred" ? filterRaw : "all";
+    const filter =
+      filterRaw === "unread" ||
+      filterRaw === "starred" ||
+      filterRaw === "important" ||
+      filterRaw === "unranked" ||
+      filterRaw === "ranked"
+        ? filterRaw
+        : "all";
+    const sortRaw = c.req.query("sort") ?? "newest";
+    const sort = sortRaw === "score" ? "score" : "newest";
+    const category = c.req.query("category") || undefined;
     const q = c.req.query("q") || undefined;
     const limit = c.req.query("limit") ? Number(c.req.query("limit")) : 50;
     const offset = c.req.query("offset") ? Number(c.req.query("offset")) : 0;
@@ -119,6 +136,8 @@ export const rssRoutes = new Hono()
       feedId: feedId && Number.isFinite(feedId) ? feedId : undefined,
       folder,
       filter,
+      sort,
+      category,
       q,
       limit,
       offset,
@@ -132,6 +151,15 @@ export const rssRoutes = new Hono()
     const item = store.getItem(id);
     if (!item) return c.json({ error: "Item not found" }, 404);
     return c.json({ item });
+  })
+  .post("/items/:id/rank", zValidator("json", rankNewsSchema), (c) => {
+    const id = Number(c.req.param("id"));
+    if (!Number.isInteger(id) || id <= 0) return c.json({ error: "Invalid item id" }, 400);
+    const body = c.req.valid("json");
+    const store = getStore();
+    const item = store.rankItem(id, body);
+    if (!item) return c.json({ error: "Item not found" }, 404);
+    return c.json({ item, counts: store.counts() });
   })
   .post("/items/:id/state", zValidator("json", itemStateSchema), (c) => {
     const id = Number(c.req.param("id"));

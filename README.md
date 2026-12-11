@@ -1,18 +1,22 @@
 # RSS Reader
 
 A self-hosted RSS, Atom, RDF, and JSON Feed reader built on the **ADI Vite + React 19 + Hono**
-dashboard template (`adi-family/dashboard-vite-react`).
+dashboard template, paired with the **`rss-news-ranker`** agent and **`rank-news`** CLI tool.
 
-All subscriptions and articles live in a local SQLite database (`data/rss.sqlite` via `bun:sqlite`)
-with conditional HTTP fetching (`ETag` / `Last-Modified`), automatic feed discovery from website
-URLs, HTML sanitization, folders, full-text search, starring, OPML 2.0 import/export, light/dark
-theme toggle, and keyboard navigation.
+## Bundle Elements
+
+| kind | name | what it is |
+| --- | --- | --- |
+| dashboard | `rss-reader` | 3-pane RSS/Atom/RDF/JSON Feed reader with SQLite storage (`dashboards/rss-reader/`) |
+| tool | `rank-news` | CLI tool (`tools/rank-news.ts`) exposing `RankNews(id, { score, category, summary, important })` and article lookup over the RSS Reader HTTP API |
+| agent | `rss-news-ranker` | Backend-less agent (`agents/rss-news-ranker.toml`) wired to `rank-news` to score, categorize, summarize, and flag important articles |
 
 ## Features
 
 - **Four feed formats**: RSS 2.0, RSS 1.0 (RDF), Atom 1.0, and JSON Feed 1.0/1.1.
 - **Auto-discovery**: paste any blog or website URL and the backend finds its `<link rel="alternate">` feed.
 - **3-pane React UI**: Tailwind CSS v4 + shadcn/ui + Lucide icons + TanStack Query + typed Hono RPC (`hc<AppType>("/api")`).
+- **AI News Ranking**: score badges (1–10), category pills, concise summaries, an **Important** smart view, and **Newest / Top ranked** sorting.
 - **Safe rendering**: strips scripts, iframes, inline styles, and `javascript:` URLs while resolving relative links and images.
 - **OPML 2.0**: import existing subscriptions (preserving folders) and export your list anytime.
 - **Background refresh**: checks feeds every 15 minutes with conditional GET headers, plus manual refresh on demand.
@@ -27,11 +31,14 @@ adi-mono marketplace start rss-reader
 
 Or click **Install** on its page in the ADI Store.
 
-## Stack & Structure
+### Using `rss-news-ranker`
 
-- `frontend/` — Vite 8 + React 19 + Tailwind CSS v4 + shadcn/ui + TanStack Query + Hono RPC client; pre-built `frontend/dist/` served by `frontend/index.ts`.
-- `backend/` — Hono + Zod typed API (`backend/src/app.ts`, `backend/src/routes/rss.ts`), SQLite store (`bun:sqlite`), zero-dependency RSS/Atom/RDF/JSON Feed parser, HTML sanitizer, OPML 2.0 import/export, and conditional GET fetcher; booted via `backend/index.ts`.
-- `test/rss.test.ts` — Unit tests for parsing, auto-discovery, sanitization, OPML round-trip, and SQLite storage.
+`rss-news-ranker` ships with **no LLM backend** so it never assumes a specific provider on your machine. Attach any configured LLM backend and run it:
+
+```sh
+adi-mono agents save rss-news-ranker --llm <your-llm-backend-id>
+adi-mono agents run rss-news-ranker --message "Rank the latest unranked articles"
+```
 
 ## Development & Testing
 
@@ -39,9 +46,9 @@ Or click **Install** on its page in the ADI Store.
 # Unit tests
 bun test
 
-# Typecheck backend & frontend
-cd backend && bun run typecheck
-cd frontend && bun run typecheck && bun run build
+# Typecheck backend & frontend + rebuild pre-built dist/
+cd dashboards/rss-reader/backend && bun run typecheck
+cd dashboards/rss-reader/frontend && bun run typecheck && bun run build
 ```
 
 ## Licence
