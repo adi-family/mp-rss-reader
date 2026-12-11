@@ -1,39 +1,25 @@
-// Dashboard frontend — a dependency-free Bun server for the RSS Reader UI.
-//
-// Everything under `modules/` is discovered at request time, transpiled TS -> browser JS on
-// the fly, and mounted by the shell in `index.html`.
-//
-// One dashboard is one origin: this server owns `/` and the sibling backend owns `/api` on the
-// same hostname. Every request the page makes is a relative URL.
+// Marketplace hive entrypoint (`bun run frontend/index.ts`).
+// Serves the pre-built Vite + React production bundle from `frontend/dist/` on `$PORT`
+// with SPA fallback so first start is instant and requires no frontend `bun install`.
 
-import { readdir } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { existsSync } from "node:fs";
+import { join, normalize } from "node:path";
 
 const PORT = Number(process.env.PORT ?? process.env.PORT_HTTP ?? 8091);
 const ROOT = import.meta.dir;
-const MODULES = join(ROOT, "modules");
-const DASHBOARD = basename(join(ROOT, ".."));
+const DIST = join(ROOT, "dist");
 const API_PREFIX = "/api";
 
-async function moduleIds(): Promise<string[]> {
-  try {
-    const entries = await readdir(MODULES);
-    return entries
-      .filter((f) => f.endsWith(".ts") && !f.startsWith("."))
-      .map((f) => f.slice(0, -3))
-      .sort();
-  } catch {
-    return [];
+if (!existsSync(join(DIST, "index.html"))) {
+  console.log("rss-reader frontend: building dist/ on first start...");
+  const build = Bun.spawnSync(["bun", "run", "build"], {
+    cwd: ROOT,
+    stdout: "inherit",
+    stderr: "inherit",
+  });
+  if (build.exitCode !== 0) {
+    throw new Error(`frontend build failed with exit code ${build.exitCode}`);
   }
-}
-
-const transpiler = new Bun.Transpiler({ loader: "ts", target: "browser" });
-
-async function moduleSource(id: string): Promise<string | null> {
-  if (!/^[A-Za-z0-9._-]+$/.test(id) || id.includes("..")) return null;
-  const file = Bun.file(join(MODULES, `${id}.ts`));
-  if (!(await file.exists())) return null;
-  return transpiler.transformSync(await file.text());
 }
 
 const server = Bun.serve({
@@ -41,34 +27,6 @@ const server = Bun.serve({
   hostname: "127.0.0.1",
   async fetch(req) {
     const { pathname } = new URL(req.url);
-
-    if (pathname === "/" || pathname === "/index.html") {
-      const shell = await Bun.file(join(ROOT, "index.html")).text();
-      const config = {
-        dashboard: DASHBOARD,
-        modules: await moduleIds(),
-      };
-      return new Response(
-        shell.replace("__ADI_CONFIG__", JSON.stringify(config)),
-        { headers: { "content-type": "text/html; charset=utf-8" } },
-      );
-    }
-
-    if (pathname === "/modules.json") {
-      return Response.json({ modules: await moduleIds() });
-    }
-
-    if (pathname.startsWith("/modules/")) {
-      const id = pathname.slice("/modules/".length).replace(/\.js$/, "");
-      const js = await moduleSource(id);
-      if (js === null) return new Response("no such module", { status: 404 });
-      return new Response(js, {
-        headers: {
-          "content-type": "text/javascript; charset=utf-8",
-          "cache-control": "no-store",
-        },
-      });
-    }
 
     if (pathname === API_PREFIX || pathname.startsWith(`${API_PREFIX}/`)) {
       return Response.json(
@@ -80,12 +38,25 @@ const server = Bun.serve({
       );
     }
 
-    const asset = Bun.file(join(ROOT, pathname.replace(/^\/+/, "")));
-    if (await asset.exists()) return new Response(asset);
-    return new Response("not found", { status: 404 });
+    const rel = normalize(pathname).replace(/^(\.\.[/\\])+/, "").replace(/^\/+/, "");
+    if (rel) {
+      const candidate = Bun.file(join(DIST, rel));
+      if (await candidate.exists()) {
+        const headers: Record<string, string> = {};
+        if (rel.startsWith("assets/")) {
+          headers["cache-control"] = "public, max-age=31536000, immutable";
+        }
+        return new Response(candidate, { headers });
+      }
+    }
+
+    return new Response(Bun.file(join(DIST, "index.html")), {
+      headers: {
+        "content-type": "text/html; charset=utf-8",
+        "cache-control": "no-cache",
+      },
+    });
   },
 });
 
-console.log(
-  `dashboard ${DASHBOARD} frontend on http://${server.hostname}:${server.port}`,
-);
+console.log(`rss-reader frontend on http://${server.hostname}:${server.port}`);

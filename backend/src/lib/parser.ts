@@ -132,7 +132,13 @@ function stableGuid(parts: Array<string | undefined>): string {
   for (const p of parts) {
     if (p && p.trim()) return p.trim();
   }
-  return `anon:${Bun.hash(parts.join("|")).toString(16)}`;
+  const str = parts.join("|");
+  let hash = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    hash ^= str.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `anon:${(hash >>> 0).toString(16)}`;
 }
 
 function parseJsonFeed(text: string, feedUrl?: string): ParsedFeed {

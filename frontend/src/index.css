@@ -1,0 +1,149 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:is(.dark *));
+
+:root {
+  --radius: 0.5rem;
+  --background: #FBFAF8;
+  --foreground: #17150F;
+  --card: #FFFFFF;
+  --card-foreground: #17150F;
+  --popover: #FFFFFF;
+  --popover-foreground: #17150F;
+  --primary: #D6431C;
+  --primary-foreground: #FFFFFF;
+  --secondary: #F4F3F0;
+  --secondary-foreground: #17150F;
+  --muted: #F1EFEB;
+  --muted-foreground: #6F6C67;
+  --accent: #EBE8E2;
+  --accent-foreground: #17150F;
+  --destructive: #DC2626;
+  --border: rgba(0, 0, 0, 0.08);
+  --input: rgba(0, 0, 0, 0.14);
+  --ring: #D6431C;
+}
+
+.dark {
+  --background: #161616;
+  --foreground: #ECEAE6;
+  --card: #1E1E1E;
+  --card-foreground: #ECEAE6;
+  --popover: #1E1E1E;
+  --popover-foreground: #ECEAE6;
+  --primary: #E8532A;
+  --primary-foreground: #FFFFFF;
+  --secondary: #101010;
+  --secondary-foreground: #ECEAE6;
+  --muted: #1E1E1E;
+  --muted-foreground: #8C8881;
+  --accent: #232323;
+  --accent-foreground: #ECEAE6;
+  --destructive: #E25C5C;
+  --border: rgba(255, 255, 255, 0.08);
+  --input: rgba(255, 255, 255, 0.14);
+  --ring: #E8532A;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    @apply bg-background text-foreground antialiased;
+    font-family: "Geist", system-ui, -apple-system, sans-serif;
+  }
+}
+
+/* Editorial article prose styling */
+.rss-prose {
+  font-size: 15px;
+  line-height: 1.72;
+  color: var(--foreground);
+  word-wrap: break-word;
+}
+.rss-prose p { margin: 0 0 1.1em; }
+.rss-prose h1, .rss-prose h2, .rss-prose h3, .rss-prose h4 {
+  margin: 1.5em 0 0.6em;
+  line-height: 1.3;
+  font-weight: 600;
+}
+.rss-prose h1 { font-size: 1.35em; }
+.rss-prose h2 { font-size: 1.2em; }
+.rss-prose h3 { font-size: 1.05em; }
+.rss-prose a {
+  color: var(--primary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.rss-prose img, .rss-prose video {
+  max-width: 100%;
+  height: auto;
+  border-radius: var(--radius);
+  margin: 12px 0;
+  display: block;
+}
+.rss-prose figure { margin: 16px 0; }
+.rss-prose figcaption { font-size: 12.5px; color: var(--muted-foreground); margin-top: 6px; }
+.rss-prose blockquote {
+  margin: 16px 0;
+  padding: 2px 0 2px 16px;
+  border-left: 2px solid var(--input);
+  color: var(--muted-foreground);
+}
+.rss-prose pre {
+  background: var(--secondary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 12px 14px;
+  overflow-x: auto;
+  font-family: "Geist Mono", ui-monospace, SFMono-Regular, monospace;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.rss-prose code {
+  font-family: "Geist Mono", ui-monospace, SFMono-Regular, monospace;
+  font-size: 0.9em;
+  background: var(--muted);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+.rss-prose pre code { background: none; padding: 0; }
+.rss-prose ul, .rss-prose ol { padding-left: 22px; margin: 0 0 1.1em; }
+.rss-prose ul { list-style-type: disc; }
+.rss-prose ol { list-style-type: decimal; }
+.rss-prose li { margin-bottom: 0.35em; }
+.rss-prose hr { border: 0; border-top: 1px solid var(--border); margin: 24px 0; }
+.rss-prose table { border-collapse: collapse; width: 100%; margin: 16px 0; font-size: 13.5px; }
+.rss-prose th, .rss-prose td { border: 1px solid var(--border); padding: 6px 10px; text-align: left; }
+.rss-prose th { background: var(--secondary); font-weight: 600; }

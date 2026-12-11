@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { RssStore } from "../backend/lib/db.ts";
-import { buildOpml, parseOpml } from "../backend/lib/opml.ts";
-import { discoverFeedsFromHtml, parseFeed } from "../backend/lib/parser.ts";
-import { decodeEntities, htmlToExcerpt, sanitizeHtml } from "../backend/lib/sanitize.ts";
+import { RssStore } from "../backend/src/lib/db.ts";
+import { buildOpml, parseOpml } from "../backend/src/lib/opml.ts";
+import { discoverFeedsFromHtml, parseFeed } from "../backend/src/lib/parser.ts";
+import { decodeEntities, htmlToExcerpt, sanitizeHtml } from "../backend/src/lib/sanitize.ts";
 
 describe("parser", () => {
   test("parses RSS 2.0 with CDATA, content:encoded, and entities", () => {

@@ -52,7 +52,7 @@ export interface Counts {
 
 export function defaultDbPath(): string {
   if (process.env.RSS_DB_PATH) return process.env.RSS_DB_PATH;
-  return join(import.meta.dir, "..", "..", "data", "rss.sqlite");
+  return join(import.meta.dir, "..", "..", "..", "data", "rss.sqlite");
 }
 
 export class RssStore {

@@ -2,7 +2,10 @@
 config.toml
 data/
 node_modules/
+backend/node_modules/
+frontend/node_modules/
 .DS_Store
 *.sqlite
 *.sqlite-wal
 *.sqlite-shm
+*.tsbuildinfo
