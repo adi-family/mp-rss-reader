@@ -204,19 +204,29 @@ export default function RssReader() {
   const hasMore = itemsQuery.data?.hasMore ?? false;
   const selectedItem = itemDetailQuery.data?.item ?? null;
 
-  const folders = useMemo(() => {
+  const { groupedFolders, topLevelFeeds, folderNames } = useMemo(() => {
     const map = new Map<string, Feed[]>();
+    const ungrouped: Feed[] = [];
     for (const f of feeds) {
-      if (!f.folder) continue;
+      if (!f.folder) {
+        ungrouped.push(f);
+        continue;
+      }
       const list = map.get(f.folder) ?? [];
       list.push(f);
       map.set(f.folder, list);
     }
-    return [...map.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+    const grouped: Array<[string, Feed[]]> = [];
+    const singles: Feed[] = [];
+    for (const [name, list] of map.entries()) {
+      if (list.length > 1) grouped.push([name, list]);
+      else if (list.length === 1) singles.push(list[0]!);
+    }
+    grouped.sort((a, b) => a[0].localeCompare(b[0]));
+    const flat = [...singles, ...ungrouped].sort((a, b) => a.title.localeCompare(b.title));
+    const names = [...map.keys()].sort((a, b) => a.localeCompare(b));
+    return { groupedFolders: grouped, topLevelFeeds: flat, folderNames: names };
   }, [feeds]);
-
-  const ungroupedFeeds = useMemo(() => feeds.filter((f) => !f.folder), [feeds]);
-  const folderNames = useMemo(() => folders.map(([name]) => name), [folders]);
 
   const invalidateAll = useCallback(() => {
     void qc.invalidateQueries({ queryKey: ["feeds"] });
@@ -648,7 +658,7 @@ export default function RssReader() {
               </div>
             ) : (
               <div className="space-y-0.5">
-                {folders.map(([folder, list]) => {
+                {groupedFolders.map(([folder, list]) => {
                   const collapsed = collapsedFolders.has(folder);
                   const unread = list.reduce((s, f) => s + (f.unread_count ?? 0), 0);
                   const active = scope.type === "folder" && scope.folder === folder;
@@ -691,7 +701,7 @@ export default function RssReader() {
                     </div>
                   );
                 })}
-                {ungroupedFeeds.map(renderFeedRow)}
+                {topLevelFeeds.map(renderFeedRow)}
               </div>
             )}
           </div>
