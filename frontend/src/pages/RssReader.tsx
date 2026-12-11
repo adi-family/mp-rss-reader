@@ -1,13 +1,16 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  ArrowLeft,
   CheckCheck,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   Download,
   ExternalLink,
   Inbox,
   Mail,
   MailOpen,
+  Menu,
   Moon,
   MoreHorizontal,
   Plus,
@@ -124,6 +127,7 @@ export default function RssReader() {
   const [debouncedQuery, setDebouncedQuery] = useState("");
   const [limit, setLimit] = useState(50);
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [mobilePane, setMobilePane] = useState<"feeds" | "list" | "article">("list");
   const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(() => new Set());
 
   // Modals & toast
@@ -254,6 +258,7 @@ export default function RssReader() {
   const selectArticle = useCallback(
     (item: ItemSummary) => {
       setSelectedId(item.id);
+      setMobilePane("article");
       if (readerScrollRef.current) readerScrollRef.current.scrollTop = 0;
       if (!item.is_read) {
         stateMutation.mutate({ id: item.id, isRead: true });
@@ -493,9 +498,12 @@ export default function RssReader() {
       <div key={f.id} className="group flex items-center">
         <button
           type="button"
-          onClick={() => setScope({ type: "feed", feedId: f.id })}
+          onClick={() => {
+            setScope({ type: "feed", feedId: f.id });
+            setMobilePane("list");
+          }}
           className={cn(
-            "flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] transition-colors",
+            "flex min-w-0 flex-1 items-center gap-2 rounded-md px-2.5 py-2.5 md:px-2 md:py-1.5 text-left text-[14px] md:text-[13px] transition-colors",
             active
               ? "bg-accent text-foreground font-medium"
               : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
@@ -505,13 +513,13 @@ export default function RssReader() {
             <img
               src={f.icon_url}
               alt=""
-              className="size-3.5 shrink-0 rounded-[3px] bg-muted object-contain"
+              className="size-4 md:size-3.5 shrink-0 rounded-[3px] bg-muted object-contain"
               onError={(e) => {
                 (e.currentTarget as HTMLImageElement).style.display = "none";
               }}
             />
           ) : (
-            <span className="grid size-3.5 shrink-0 place-items-center rounded-[3px] bg-accent text-[9px] font-semibold text-foreground">
+            <span className="grid size-4 md:size-3.5 shrink-0 place-items-center rounded-[3px] bg-accent text-[10px] md:text-[9px] font-semibold text-foreground">
               {initialFor(f.title)}
             </span>
           )}
@@ -538,42 +546,120 @@ export default function RssReader() {
           }}
           title="Edit or unsubscribe"
           aria-label={`Edit ${f.title}`}
-          className="rounded p-1 text-muted-foreground opacity-0 transition-opacity hover:bg-accent hover:text-foreground group-hover:opacity-100 focus:opacity-100"
+          className="rounded p-2 md:p-1 text-muted-foreground md:opacity-0 transition-opacity hover:bg-accent hover:text-foreground md:group-hover:opacity-100 focus:opacity-100"
         >
-          <MoreHorizontal className="size-3.5" />
+          <MoreHorizontal className="size-4 md:size-3.5" />
         </button>
       </div>
     );
   };
 
+  const selectedIndex = useMemo(
+    () => (selectedId === null ? -1 : items.findIndex((i) => i.id === selectedId)),
+    [items, selectedId],
+  );
+  const prevItem = selectedIndex > 0 ? items[selectedIndex - 1] : null;
+  const nextItem = selectedIndex >= 0 && selectedIndex < items.length - 1 ? items[selectedIndex + 1] : null;
+
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-background text-foreground">
+    <div className="flex h-dvh flex-col overflow-hidden bg-background text-foreground">
       {/* Top header */}
-      <header className="flex h-11 shrink-0 items-center justify-between border-b bg-secondary px-4">
-        <div className="flex items-center gap-2.5">
-          <Rss className="size-4 text-primary" />
-          <span className="text-sm font-semibold tracking-tight">RSS Reader</span>
-          <span className="text-xs text-muted-foreground tabular-nums">
-            · {feeds.length} {feeds.length === 1 ? "feed" : "feeds"}
-            {counts.unread > 0 ? ` · ${counts.unread} unread` : ""}
-          </span>
+      <header className="flex h-12 md:h-11 shrink-0 items-center justify-between gap-2 border-b bg-secondary px-3 md:px-4">
+        <div className="flex min-w-0 items-center gap-2">
+          {/* Mobile navigation trigger */}
+          {mobilePane === "article" ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="md:hidden -ml-1.5 gap-1 px-2"
+              onClick={() => setMobilePane("list")}
+            >
+              <ArrowLeft className="size-4" />
+              <span className="truncate max-w-[160px]">{listTitle}</span>
+            </Button>
+          ) : mobilePane === "feeds" ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="md:hidden -ml-1.5 gap-1.5 px-2"
+              onClick={() => setMobilePane("list")}
+            >
+              <Rss className="size-4 text-primary" />
+              <span className="font-semibold">Feeds</span>
+            </Button>
+          ) : (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="md:hidden -ml-1.5 gap-1.5 px-2"
+              onClick={() => setMobilePane("feeds")}
+              aria-label="Open feeds"
+            >
+              <Menu className="size-4" />
+              <span className="font-semibold truncate max-w-[170px]">{listTitle}</span>
+            </Button>
+          )}
+
+          {/* Desktop brand */}
+          <div className="hidden md:flex items-center gap-2.5">
+            <Rss className="size-4 text-primary" />
+            <span className="text-sm font-semibold tracking-tight">RSS Reader</span>
+            <span className="text-xs text-muted-foreground tabular-nums">
+              · {feeds.length} {feeds.length === 1 ? "feed" : "feeds"}
+              {counts.unread > 0 ? ` · ${counts.unread} unread` : ""}
+            </span>
+          </div>
         </div>
-        <Button
-          variant="ghost"
-          size="icon"
-          className="size-7"
-          onClick={() => setDark((d) => !d)}
-          title={dark ? "Switch to light mode" : "Switch to dark mode"}
-          aria-label="Toggle theme"
-        >
-          {dark ? <Sun className="size-3.5" /> : <Moon className="size-3.5" />}
-        </Button>
+
+        <div className="flex items-center gap-1">
+          {mobilePane === "list" && (
+            <Button
+              variant="ghost"
+              size="icon"
+              className="md:hidden size-8"
+              disabled={refreshMutation.isPending}
+              onClick={() =>
+                refreshMutation.mutate(scope.type === "feed" ? scope.feedId : undefined)
+              }
+              aria-label="Refresh feeds"
+            >
+              <RefreshCw
+                className={cn("size-4", refreshMutation.isPending && "animate-spin")}
+              />
+            </Button>
+          )}
+          {mobilePane === "feeds" && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="md:hidden h-8 px-2.5 text-xs"
+              onClick={() => setMobilePane("list")}
+            >
+              Done
+            </Button>
+          )}
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-8 md:size-7"
+            onClick={() => setDark((d) => !d)}
+            title={dark ? "Switch to light mode" : "Switch to dark mode"}
+            aria-label="Toggle theme"
+          >
+            {dark ? <Sun className="size-4 md:size-3.5" /> : <Moon className="size-4 md:size-3.5" />}
+          </Button>
+        </div>
       </header>
 
-      {/* 3-pane workspace */}
+      {/* 3-pane desktop / single-pane drill-down mobile */}
       <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[248px_350px_1fr]">
         {/* Left Sidebar */}
-        <aside className="flex min-h-0 flex-col border-b bg-secondary md:border-r md:border-b-0">
+        <aside
+          className={cn(
+            "min-h-0 flex-col bg-secondary md:flex md:border-r",
+            mobilePane === "feeds" ? "flex" : "hidden",
+          )}
+        >
           <div className="flex items-center gap-1.5 border-b p-2.5">
             <Button
               size="sm"
@@ -619,9 +705,10 @@ export default function RssReader() {
                   onClick={() => {
                     setScope({ type: id });
                     if (id === "all") setFilter("all");
+                    setMobilePane("list");
                   }}
                   className={cn(
-                    "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] transition-colors",
+                    "flex w-full items-center gap-2 rounded-md px-2.5 py-2.5 md:px-2 md:py-1.5 text-left text-[14px] md:text-[13px] transition-colors",
                     scope.type === id
                       ? "bg-accent font-medium text-foreground"
                       : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
@@ -679,9 +766,12 @@ export default function RssReader() {
                         </button>
                         <button
                           type="button"
-                          onClick={() => setScope({ type: "folder", folder })}
+                          onClick={() => {
+                            setScope({ type: "folder", folder });
+                            setMobilePane("list");
+                          }}
                           className={cn(
-                            "flex min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 py-1.5 text-left text-[13px] transition-colors",
+                            "flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-2.5 md:px-1.5 md:py-1.5 text-left text-[14px] md:text-[13px] transition-colors",
                             active
                               ? "bg-accent font-medium text-foreground"
                               : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
@@ -746,9 +836,14 @@ export default function RssReader() {
         </aside>
 
         {/* Middle Pane: Article List */}
-        <section className="flex min-h-0 flex-col border-b bg-background md:border-r md:border-b-0">
-          <div className="space-y-2 border-b p-2.5">
-            <div className="flex items-center justify-between gap-2">
+        <section
+          className={cn(
+            "min-h-0 flex-col bg-background md:flex md:border-r",
+            mobilePane === "list" ? "flex" : "hidden",
+          )}
+        >
+          <div className="space-y-2 border-b p-3 md:p-2.5">
+            <div className="hidden md:flex items-center justify-between gap-2">
               <h2 className="truncate text-sm font-semibold">{listTitle}</h2>
               <Button
                 variant="ghost"
@@ -762,7 +857,7 @@ export default function RssReader() {
                 Mark read
               </Button>
             </div>
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-1.5">
               <div className="relative flex-1">
                 <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
                 <input
@@ -771,30 +866,42 @@ export default function RssReader() {
                   value={searchInput}
                   onChange={(e) => setSearchInput(e.target.value)}
                   placeholder="Search… (/)"
-                  className="h-7 w-full rounded-md border border-input bg-secondary/60 pr-2 pl-8 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
+                  className="h-9 md:h-7 w-full rounded-md border border-input bg-secondary/60 pr-2 pl-8 text-sm md:text-xs text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
                 />
               </div>
-              <div className="inline-flex rounded-md border bg-secondary p-0.5 text-[11px]">
-                {(["all", "unread", "starred"] as const).map((f) => (
-                  <button
-                    key={f}
-                    type="button"
-                    onClick={() => {
-                      setFilter(f);
-                      if (scope.type === "unread" || scope.type === "starred") {
-                        setScope({ type: f });
-                      }
-                    }}
-                    className={cn(
-                      "rounded px-2 py-1 capitalize transition-colors",
-                      effectiveFilter === f
-                        ? "bg-accent font-medium text-foreground"
-                        : "text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    {f}
-                  </button>
-                ))}
+              <div className="flex items-center justify-between gap-2">
+                <div className="inline-flex flex-1 sm:flex-none rounded-md border bg-secondary p-0.5 text-xs md:text-[11px]">
+                  {(["all", "unread", "starred"] as const).map((f) => (
+                    <button
+                      key={f}
+                      type="button"
+                      onClick={() => {
+                        setFilter(f);
+                        if (scope.type === "unread" || scope.type === "starred") {
+                          setScope({ type: f });
+                        }
+                      }}
+                      className={cn(
+                        "flex-1 sm:flex-none rounded px-2.5 py-1.5 md:px-2 md:py-1 capitalize transition-colors",
+                        effectiveFilter === f
+                          ? "bg-accent font-medium text-foreground"
+                          : "text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      {f}
+                    </button>
+                  ))}
+                </div>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="md:hidden h-8 gap-1 px-2 text-xs text-muted-foreground shrink-0"
+                  disabled={markAllReadMutation.isPending}
+                  onClick={() => markAllReadMutation.mutate()}
+                >
+                  <CheckCheck className="size-3.5" />
+                  Mark read
+                </Button>
               </div>
             </div>
           </div>
@@ -882,15 +989,20 @@ export default function RssReader() {
         </section>
 
         {/* Right Pane: Reading View */}
-        <section className="flex min-h-0 flex-col bg-background">
+        <section
+          className={cn(
+            "min-h-0 flex-col bg-background md:flex",
+            mobilePane === "article" ? "flex" : "hidden",
+          )}
+        >
           {selectedItem ? (
             <>
-              <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b px-5">
-                <div className="flex items-center gap-1.5">
+              <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b px-3 md:px-5">
+                <div className="flex items-center gap-1">
                   <Button
                     variant="ghost"
                     size="sm"
-                    className="gap-1.5 text-muted-foreground"
+                    className="gap-1.5 px-2 text-muted-foreground"
                     onClick={() =>
                       stateMutation.mutate({
                         id: selectedItem.id,
@@ -902,12 +1014,12 @@ export default function RssReader() {
                     {selectedItem.is_read ? (
                       <>
                         <Mail className="size-3.5" />
-                        Mark unread
+                        <span className="hidden sm:inline">Mark unread</span>
                       </>
                     ) : (
                       <>
                         <MailOpen className="size-3.5" />
-                        Mark read
+                        <span className="hidden sm:inline">Mark read</span>
                       </>
                     )}
                   </Button>
@@ -915,7 +1027,7 @@ export default function RssReader() {
                     variant="ghost"
                     size="sm"
                     className={cn(
-                      "gap-1.5",
+                      "gap-1.5 px-2",
                       selectedItem.is_starred ? "text-amber-400" : "text-muted-foreground",
                     )}
                     onClick={() =>
@@ -932,26 +1044,53 @@ export default function RssReader() {
                         selectedItem.is_starred && "fill-amber-400 text-amber-400",
                       )}
                     />
-                    {selectedItem.is_starred ? "Starred" : "Star"}
+                    <span className="hidden sm:inline">
+                      {selectedItem.is_starred ? "Starred" : "Star"}
+                    </span>
                   </Button>
                 </div>
-                {selectedItem.link && (
-                  <Button variant="outline" size="sm" asChild className="gap-1.5">
-                    <a
-                      href={selectedItem.link}
-                      target="_blank"
-                      rel="noopener noreferrer"
+                <div className="flex items-center gap-1.5">
+                  <div className="flex md:hidden items-center gap-0.5">
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="size-8"
+                      disabled={!prevItem}
+                      onClick={() => prevItem && selectArticle(prevItem)}
+                      aria-label="Previous article"
                     >
-                      Open original
-                      <ExternalLink className="size-3.5" />
-                    </a>
-                  </Button>
-                )}
+                      <ChevronLeft className="size-4" />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="size-8"
+                      disabled={!nextItem}
+                      onClick={() => nextItem && selectArticle(nextItem)}
+                      aria-label="Next article"
+                    >
+                      <ChevronRight className="size-4" />
+                    </Button>
+                  </div>
+                  {selectedItem.link && (
+                    <Button variant="outline" size="sm" asChild className="gap-1.5 px-2.5">
+                      <a
+                        href={selectedItem.link}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        <span className="hidden sm:inline">Open original</span>
+                        <span className="sm:hidden">Open</span>
+                        <ExternalLink className="size-3.5" />
+                      </a>
+                    </Button>
+                  )}
+                </div>
               </div>
 
               <div
                 ref={readerScrollRef}
-                className="min-h-0 flex-1 overflow-y-auto px-8 py-7 pb-20"
+                className="min-h-0 flex-1 overflow-y-auto px-4 py-5 pb-20 md:px-8 md:py-7"
               >
                 <article className="mx-auto max-w-[70ch]">
                   <div className="mb-2.5 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
@@ -959,7 +1098,7 @@ export default function RssReader() {
                     {selectedItem.author && <span>· {selectedItem.author}</span>}
                     <span>· {fullDate(selectedItem.published_at)}</span>
                   </div>
-                  <h1 className="mb-5 text-2xl font-semibold leading-tight tracking-tight">
+                  <h1 className="mb-5 text-xl md:text-2xl font-semibold leading-tight tracking-tight">
                     {selectedItem.link ? (
                       <a
                         href={selectedItem.link}
