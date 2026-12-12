@@ -2,6 +2,8 @@
 // the `rank-news` CLI tool and the `rss-news-ranker` agent (plus whether the agent is wired
 // to the tool and has an LLM backend configured so it is runnable).
 
+import type { ItemDetailRow } from "./db";
+
 export interface SupportingToolStatus {
   name: string;
   installed: boolean;
@@ -213,6 +215,123 @@ export async function checkSupportingParts(opts: {
         hasTool: false,
         backendsCount: 0,
       },
+    };
+  }
+}
+
+export interface TriggerRankingResult {
+  started: boolean;
+  reason?: "already_ranked" | "already_running" | "not_ready" | "error";
+  agent?: string;
+  runId?: string;
+  error?: string;
+}
+
+const IN_FLIGHT_TTL_MS = 2 * 60 * 1000;
+const inFlightRankings = new Map<number, number>();
+
+export function clearInFlightRanking(itemId: number): void {
+  inFlightRankings.delete(itemId);
+}
+
+function stripHtmlForPrompt(html: string): string {
+  return html
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export async function triggerItemRanking(
+  item: Pick<
+    ItemDetailRow,
+    "id" | "title" | "feed_title" | "author" | "link" | "summary" | "content_html" | "rank_score"
+  >,
+  opts: {
+    appUrl?: string;
+    fetchImpl?: typeof fetch;
+    skipInFlightCheck?: boolean;
+  } = {},
+): Promise<TriggerRankingResult> {
+  if (item.rank_score !== null) {
+    inFlightRankings.delete(item.id);
+    return { started: false, reason: "already_ranked" };
+  }
+
+  const now = Date.now();
+  if (!opts.skipInFlightCheck) {
+    const prev = inFlightRankings.get(item.id);
+    if (prev !== undefined && now - prev < IN_FLIGHT_TTL_MS) {
+      return { started: false, reason: "already_running" };
+    }
+  }
+
+  const baseUrl = (opts.appUrl ?? process.env.ADI_APP_URL ?? DEFAULT_APP_URL).replace(/\/+$/, "");
+  const fetchImpl = opts.fetchImpl ?? fetch;
+
+  const status = await checkSupportingParts({ appUrl: baseUrl, fetchImpl });
+  if (!status.ready || !status.agent.id) {
+    return { started: false, reason: "not_ready" };
+  }
+
+  inFlightRankings.set(item.id, now);
+
+  const excerpt = (stripHtmlForPrompt(item.content_html || "") || item.summary || "").slice(0, 3500);
+  const message = [
+    `Rank RSS article #${item.id} and save it with the \`rank-news\` tool.`,
+    "",
+    `ID: ${item.id}`,
+    `Feed: ${item.feed_title}`,
+    `Title: ${item.title}`,
+    ...(item.author ? [`Author: ${item.author}`] : []),
+    ...(item.link ? [`Link: ${item.link}`] : []),
+    "",
+    excerpt ? `Content:\n${excerpt}` : "Content: (title only)",
+    "",
+    `Call \`rank-news ${item.id} '{"score":<1-10>,"category":"<1-2 words>","summary":"<1-2 sentences>","important":<true|false>}'\` and stop.`,
+  ].join("\n");
+
+  const url = `${baseUrl}/api/agents/run`;
+  const init: RequestInit & { tls?: { rejectUnauthorized: boolean } } = {
+    method: "POST",
+    signal: AbortSignal.timeout(8000),
+    headers: { "content-type": "application/json", accept: "application/json" },
+    body: JSON.stringify({
+      name: status.agent.id,
+      message,
+    }),
+  };
+  if (isLocalAdiUrl(url)) {
+    init.tls = { rejectUnauthorized: false };
+  }
+
+  try {
+    const res = await fetchImpl(url, init);
+    const data = (await res.json().catch(() => ({}))) as {
+      run_id?: string;
+      id?: string;
+      error?: string;
+    };
+    if (!res.ok) {
+      inFlightRankings.delete(item.id);
+      return {
+        started: false,
+        reason: "error",
+        error: data.error ?? `HTTP ${res.status}`,
+      };
+    }
+    return {
+      started: true,
+      agent: status.agent.id,
+      runId: data.run_id ?? data.id,
+    };
+  } catch (err) {
+    inFlightRankings.delete(item.id);
+    return {
+      started: false,
+      reason: "error",
+      error: err instanceof Error ? err.message : String(err),
     };
   }
 }

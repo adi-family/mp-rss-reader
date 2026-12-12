@@ -9,6 +9,7 @@ import {
   ExternalLink,
   Flame,
   Inbox,
+  LoaderCircle,
   Mail,
   MailOpen,
   Menu,
@@ -172,6 +173,7 @@ export default function RssReader() {
   const [debouncedQuery, setDebouncedQuery] = useState("");
   const [limit, setLimit] = useState(50);
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [rankingIds, setRankingIds] = useState<Set<number>>(() => new Set());
   const [mobilePane, setMobilePane] = useState<"feeds" | "list" | "article">("list");
   const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(() => new Set());
 
@@ -246,6 +248,7 @@ export default function RssReader() {
   const itemDetailQuery = useQuery({
     queryKey: ["item", selectedId],
     enabled: selectedId !== null,
+    refetchInterval: selectedId !== null && rankingIds.has(selectedId) ? 2500 : false,
     queryFn: async () => {
       const r = await api.items[":id"].$get({ param: { id: String(selectedId) } });
       if (!r.ok) throw new Error("Failed to load article");
@@ -301,6 +304,51 @@ export default function RssReader() {
     void qc.invalidateQueries({ queryKey: ["items"] });
   }, [qc]);
 
+  // Clear in-flight ranking indicator once the article's score lands
+  useEffect(() => {
+    if (selectedItem && selectedItem.rank_score !== null && rankingIds.has(selectedItem.id)) {
+      setRankingIds((prev) => {
+        if (!prev.has(selectedItem.id)) return prev;
+        const next = new Set(prev);
+        next.delete(selectedItem.id);
+        return next;
+      });
+      invalidateAll();
+    }
+  }, [selectedItem, rankingIds, invalidateAll]);
+
+  const triggerRankMutation = useMutation({
+    mutationFn: async (id: number) => {
+      const r = await api.items[":id"].rank.trigger.$post({
+        param: { id: String(id) },
+      });
+      if (!r.ok) throw new Error("Failed to start ranking");
+      return {
+        id,
+        data: (await r.json()) as { started: boolean; reason?: string; error?: string },
+      };
+    },
+    onSuccess: ({ id, data }) => {
+      if (!data.started && data.reason !== "already_running") {
+        setRankingIds((prev) => {
+          if (!prev.has(id)) return prev;
+          const next = new Set(prev);
+          next.delete(id);
+          return next;
+        });
+        if (data.error) showToast(`Ranking failed: ${data.error}`, true);
+      }
+    },
+    onError: (_err, id) => {
+      setRankingIds((prev) => {
+        if (!prev.has(id)) return prev;
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
+    },
+  });
+
   // Mutations
   const stateMutation = useMutation({
     mutationFn: async (vars: { id: number; isRead?: boolean; isStarred?: boolean }) => {
@@ -327,8 +375,16 @@ export default function RssReader() {
       if (!item.is_read) {
         stateMutation.mutate({ id: item.id, isRead: true });
       }
+      if (item.rank_score === null && supporting?.ready && !rankingIds.has(item.id)) {
+        setRankingIds((prev) => {
+          const next = new Set(prev);
+          next.add(item.id);
+          return next;
+        });
+        triggerRankMutation.mutate(item.id);
+      }
     },
-    [stateMutation],
+    [stateMutation, supporting?.ready, rankingIds, triggerRankMutation],
   );
 
   const subscribeMutation = useMutation({
@@ -1223,7 +1279,7 @@ export default function RssReader() {
                       selectedItem.title
                     )}
                   </h1>
-                  {selectedItem.rank_score !== null && (
+                  {selectedItem.rank_score !== null ? (
                     <div className="mb-5 rounded-lg border bg-secondary/50 p-3.5 text-xs">
                       <div className="mb-1.5 flex flex-wrap items-center gap-2">
                         <span
@@ -1252,6 +1308,13 @@ export default function RssReader() {
                         </p>
                       )}
                     </div>
+                  ) : (
+                    rankingIds.has(selectedItem.id) && (
+                      <div className="mb-5 flex items-center gap-2 rounded-lg border bg-secondary/40 px-3.5 py-2.5 text-xs text-muted-foreground">
+                        <LoaderCircle className="size-3.5 animate-spin text-primary" />
+                        <span>Ranking article with {supporting?.agent.name ?? "rss-news-ranker"}…</span>
+                      </div>
+                    )
                   )}
                   <div
                     className="rss-prose"

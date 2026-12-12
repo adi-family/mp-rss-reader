@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { checkSupportingParts } from "../dashboards/rss-reader/backend/src/lib/adi.ts";
+import { checkSupportingParts, clearInFlightRanking, triggerItemRanking } from "../dashboards/rss-reader/backend/src/lib/adi.ts";
 import { RssStore } from "../dashboards/rss-reader/backend/src/lib/db.ts";
 import { parseRankArgs, runCli, validateRankPayload } from "../tools/rank-news.ts";
 
@@ -289,5 +289,59 @@ describe("checkSupportingParts", () => {
     expect(res.installed).toBe(false);
     expect(res.ready).toBe(false);
     expect(res.error).toContain("connection refused");
+  });
+
+  test("triggerItemRanking launches rss-news-ranker once and deduplicates in-flight calls", async () => {
+    const runs: Array<{ name: string; message: string }> = [];
+    const mockFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith("/api/tools")) {
+        return Response.json({
+          tools: [{ id: "rank-news", name: "rank-news", runtime: "ts", project: "rss-reader", archived_at: null }],
+        });
+      }
+      if (url.endsWith("/api/agents")) {
+        return Response.json({
+          agents: [
+            {
+              name: "rss-news-ranker",
+              project: "rss-reader",
+              bin_tools: ["rank-news"],
+              backends: [{ backend: "claude" }],
+              runnable: true,
+            },
+          ],
+        });
+      }
+      if (url.endsWith("/api/agents/run")) {
+        runs.push(JSON.parse(String(init?.body ?? "{}")));
+        return Response.json({ run_id: "run-123" });
+      }
+      return new Response("not found", { status: 404 });
+    }) as typeof fetch;
+
+    const item = {
+      id: 999,
+      title: "SQLite WAL2",
+      feed_title: "Systems",
+      author: "Ada",
+      link: "https://example.com/wal2",
+      summary: "Summary",
+      content_html: "<p>Full body</p>",
+      rank_score: null,
+    };
+
+    clearInFlightRanking(999);
+    const first = await triggerItemRanking(item, { appUrl: "http://app.test", fetchImpl: mockFetch });
+    expect(first).toEqual({ started: true, agent: "rss-news-ranker", runId: "run-123" });
+    expect(runs).toHaveLength(1);
+    expect(runs[0]!.name).toBe("rss-news-ranker");
+    expect(runs[0]!.message).toContain("rank-news 999");
+
+    const second = await triggerItemRanking(item, { appUrl: "http://app.test", fetchImpl: mockFetch });
+    expect(second).toEqual({ started: false, reason: "already_running" });
+    expect(runs).toHaveLength(1);
+
+    clearInFlightRanking(999);
   });
 });

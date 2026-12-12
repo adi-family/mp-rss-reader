@@ -4,7 +4,7 @@
 import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
 import { z } from "zod";
-import { checkSupportingParts } from "../lib/adi";
+import { checkSupportingParts, clearInFlightRanking, triggerItemRanking } from "../lib/adi";
 import { getStore } from "../lib/db";
 import { refreshAllFeeds, refreshFeed, STARTER_FEEDS, subscribeFeed } from "../lib/fetcher";
 import { buildOpml, parseOpml } from "../lib/opml";
@@ -164,7 +164,17 @@ export const rssRoutes = new Hono()
     const store = getStore();
     const item = store.rankItem(id, body);
     if (!item) return c.json({ error: "Item not found" }, 404);
+    clearInFlightRanking(id);
     return c.json({ item, counts: store.counts() });
+  })
+  .post("/items/:id/rank/trigger", async (c) => {
+    const id = Number(c.req.param("id"));
+    if (!Number.isInteger(id) || id <= 0) return c.json({ error: "Invalid item id" }, 400);
+    const store = getStore();
+    const item = store.getItem(id);
+    if (!item) return c.json({ error: "Item not found" }, 404);
+    const result = await triggerItemRanking(item);
+    return c.json(result);
   })
   .post("/items/:id/state", zValidator("json", itemStateSchema), (c) => {
     const id = Number(c.req.param("id"));
