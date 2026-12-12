@@ -350,13 +350,48 @@ describe("checkSupportingParts", () => {
     clearInFlightRanking(999);
   });
 
-  test("RssStore persists and retrieves user ranking interests", () => {
+  test("RssStore persists and retrieves user ranking preferences and filters unranked items by start date", () => {
     const store = new RssStore(":memory:");
-    expect(store.getPreferences()).toEqual({ interests: "", updatedAt: null });
-    const saved = store.setPreferences({ interests: "  AI agents and Rust  " });
+    const initial = store.getPreferences();
+    expect(initial.interests).toBe("");
+    expect(initial.autoSummarize).toBe(false);
+    expect(initial.autoSummarizeFrom).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    const saved = store.setPreferences({
+      interests: "  AI agents and Rust  ",
+      autoSummarize: true,
+      autoSummarizeFrom: "2026-12-10",
+    });
     expect(saved.interests).toBe("AI agents and Rust");
+    expect(saved.autoSummarize).toBe(true);
+    expect(saved.autoSummarizeFrom).toBe("2026-12-10");
     expect(saved.updatedAt).toBeGreaterThan(0);
-    expect(store.getPreferences().interests).toBe("AI agents and Rust");
+    expect(store.getPreferences()).toEqual(saved);
+
+    const feed = store.createFeed({ url: "https://example.com/feed.xml", title: "Example" });
+    store.upsertItems(feed.id, [
+      {
+        guid: "old",
+        title: "Old article",
+        link: "https://example.com/old",
+        author: "",
+        summary: "",
+        contentHtml: "",
+        publishedAt: Date.parse("2026-12-08T12:00:00Z"),
+      },
+      {
+        guid: "recent",
+        title: "Recent article",
+        link: "https://example.com/recent",
+        author: "",
+        summary: "",
+        contentHtml: "",
+        publishedAt: Date.parse("2026-12-11T12:00:00Z"),
+      },
+    ]);
+    const eligible = store.listUnrankedItemsSince(Date.parse("2026-12-10T00:00:00Z"), 10);
+    expect(eligible.map((i) => i.guid)).toEqual(["recent"]);
+    const allUnranked = store.listUnrankedItemsSince(null, 10);
+    expect(allUnranked.map((i) => i.guid)).toEqual(["recent", "old"]);
     store.close();
   });
 });

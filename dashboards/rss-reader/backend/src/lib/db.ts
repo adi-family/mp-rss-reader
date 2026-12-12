@@ -66,7 +66,23 @@ export interface Counts {
 
 export interface UserPreferences {
   interests: string;
+  autoSummarize: boolean;
+  /** ISO date string "YYYY-MM-DD" (inclusive UTC start of day), or "" for no cutoff. */
+  autoSummarizeFrom: string;
   updatedAt: number | null;
+}
+
+/** Format a UTC timestamp (ms) as "YYYY-MM-DD". */
+export function formatIsoDateUtc(ms: number): string {
+  return new Date(ms).toISOString().slice(0, 10);
+}
+
+/** Parse a "YYYY-MM-DD" date string into an inclusive UTC start-of-day timestamp (ms), or null. */
+export function parseAutoSummarizeFromMs(value: string): number | null {
+  const trimmed = value.trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return null;
+  const ms = Date.parse(`${trimmed}T00:00:00.000Z`);
+  return Number.isFinite(ms) ? ms : null;
 }
 
 export function defaultDbPath(): string {
@@ -153,6 +169,22 @@ export class RssStore {
         updated_at INTEGER NOT NULL
       );
     `);
+
+    // Seed `auto_summarize_from` to the store's creation date on first init (never overwriting a
+    // user-saved or explicitly cleared value).
+    const existingFrom = this.db
+      .query<{ key: string }, []>(`SELECT key FROM settings WHERE key = 'auto_summarize_from'`)
+      .get();
+    if (!existingFrom) {
+      const now = Date.now();
+      const firstFeed = this.db
+        .query<{ ts: number | null }, []>(`SELECT MIN(created_at) AS ts FROM feeds`)
+        .get();
+      const createdMs = firstFeed?.ts ?? now;
+      this.db
+        .query(`INSERT OR IGNORE INTO settings (key, value, updated_at) VALUES (?, ?, ?)`)
+        .run("auto_summarize_from", formatIsoDateUtc(createdMs), now);
+    }
   }
 
   close() {
@@ -452,28 +484,89 @@ export class RssStore {
     return this.db.query(`UPDATE items SET is_read = 1 WHERE is_read = 0`).run().changes;
   }
 
-  getPreferences(): UserPreferences {
-    const row = this.db
-      .query<{ value: string; updated_at: number }, [string]>(
-        `SELECT value, updated_at FROM settings WHERE key = ?`,
+  listUnrankedItemsSince(sinceMs: number | null, limit = 10): ItemDetailRow[] {
+    const safeLimit = Math.min(Math.max(limit, 1), 100);
+    if (sinceMs !== null && Number.isFinite(sinceMs)) {
+      return this.db
+        .query<ItemDetailRow, [number, number]>(
+          `SELECT
+            i.id, i.feed_id, f.title AS feed_title, f.site_url AS feed_site_url, f.icon_url AS feed_icon_url,
+            i.guid, i.title, i.link, i.author, i.summary, i.content_html, i.published_at, i.fetched_at,
+            i.is_read, i.is_starred,
+            i.rank_score, i.rank_category, i.rank_summary, i.rank_important, i.ranked_at
+           FROM items i
+           JOIN feeds f ON f.id = i.feed_id
+           WHERE i.rank_score IS NULL AND i.published_at >= ?
+           ORDER BY i.published_at DESC
+           LIMIT ?`,
+        )
+        .all(sinceMs, safeLimit);
+    }
+    return this.db
+      .query<ItemDetailRow, [number]>(
+        `SELECT
+          i.id, i.feed_id, f.title AS feed_title, f.site_url AS feed_site_url, f.icon_url AS feed_icon_url,
+          i.guid, i.title, i.link, i.author, i.summary, i.content_html, i.published_at, i.fetched_at,
+          i.is_read, i.is_starred,
+          i.rank_score, i.rank_category, i.rank_summary, i.rank_important, i.ranked_at
+         FROM items i
+         JOIN feeds f ON f.id = i.feed_id
+         WHERE i.rank_score IS NULL
+         ORDER BY i.published_at DESC
+         LIMIT ?`,
       )
-      .get("interests");
+      .all(safeLimit);
+  }
+
+  getPreferences(): UserPreferences {
+    const rows = this.db
+      .query<{ key: string; value: string; updated_at: number }, []>(
+        `SELECT key, value, updated_at FROM settings
+         WHERE key IN ('interests', 'auto_summarize', 'auto_summarize_from')`,
+      )
+      .all();
+    const map = new Map(rows.map((r) => [r.key, r]));
+    let updatedAt: number | null = null;
+    for (const r of rows) {
+      if (updatedAt === null || r.updated_at > updatedAt) updatedAt = r.updated_at;
+    }
+    const rawFrom = map.get("auto_summarize_from")?.value?.trim() ?? "";
+    const autoSummarizeFrom = parseAutoSummarizeFromMs(rawFrom) !== null ? rawFrom : "";
     return {
-      interests: row?.value ?? "",
-      updatedAt: row?.updated_at ?? null,
+      interests: map.get("interests")?.value ?? "",
+      autoSummarize: map.get("auto_summarize")?.value === "true",
+      autoSummarizeFrom,
+      updatedAt,
     };
   }
 
-  setPreferences(input: { interests: string }): UserPreferences {
+  setPreferences(input: {
+    interests?: string;
+    autoSummarize?: boolean;
+    autoSummarizeFrom?: string;
+  }): UserPreferences {
+    const current = this.getPreferences();
     const now = Date.now();
-    const cleaned = input.interests.trim();
-    this.db
-      .query(
-        `INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
-         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
-      )
-      .run("interests", cleaned, now);
-    return { interests: cleaned, updatedAt: now };
+    const interests = input.interests !== undefined ? input.interests.trim() : current.interests;
+    const autoSummarize =
+      input.autoSummarize !== undefined ? Boolean(input.autoSummarize) : current.autoSummarize;
+    const rawFrom =
+      input.autoSummarizeFrom !== undefined
+        ? input.autoSummarizeFrom.trim()
+        : current.autoSummarizeFrom;
+    const autoSummarizeFrom = parseAutoSummarizeFromMs(rawFrom) !== null ? rawFrom : "";
+
+    const upsert = this.db.query(
+      `INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+    );
+    const tx = this.db.transaction(() => {
+      upsert.run("interests", interests, now);
+      upsert.run("auto_summarize", autoSummarize ? "true" : "false", now);
+      upsert.run("auto_summarize_from", autoSummarizeFrom, now);
+    });
+    tx();
+    return { interests, autoSummarize, autoSummarizeFrom, updatedAt: now };
   }
 }
 

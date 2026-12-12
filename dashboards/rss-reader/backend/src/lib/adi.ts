@@ -2,7 +2,7 @@
 // the `rank-news` CLI tool and the `rss-news-ranker` agent (plus whether the agent is wired
 // to the tool and has an LLM backend configured so it is runnable).
 
-import type { ItemDetailRow } from "./db";
+import { parseAutoSummarizeFromMs, type ItemDetailRow, type RssStore } from "./db";
 
 export interface SupportingToolStatus {
   name: string;
@@ -342,5 +342,51 @@ export async function triggerItemRanking(
       reason: "error",
       error: err instanceof Error ? err.message : String(err),
     };
+  }
+}
+
+let autoSweepInProgress = false;
+
+/**
+ * Sweep unranked items published on/after `autoSummarizeFrom` when `autoSummarize` is enabled,
+ * triggering `rss-news-ranker` in small batches.
+ */
+export async function runAutoSummarizeSweep(
+  store: RssStore,
+  opts: {
+    appUrl?: string;
+    fetchImpl?: typeof fetch;
+    batchLimit?: number;
+  } = {},
+): Promise<{ triggered: number; skipped: number }> {
+  const prefs = store.getPreferences();
+  if (!prefs.autoSummarize) {
+    return { triggered: 0, skipped: 0 };
+  }
+  if (autoSweepInProgress) {
+    return { triggered: 0, skipped: 0 };
+  }
+  autoSweepInProgress = true;
+  try {
+    const sinceMs = parseAutoSummarizeFromMs(prefs.autoSummarizeFrom);
+    const items = store.listUnrankedItemsSince(sinceMs, opts.batchLimit ?? 5);
+    let triggered = 0;
+    let skipped = 0;
+    for (const item of items) {
+      const res = await triggerItemRanking(item, {
+        appUrl: opts.appUrl,
+        fetchImpl: opts.fetchImpl,
+        interests: prefs.interests,
+      });
+      if (res.started) {
+        triggered++;
+      } else {
+        skipped++;
+        if (res.reason === "not_ready") break;
+      }
+    }
+    return { triggered, skipped };
+  } finally {
+    autoSweepInProgress = false;
   }
 }

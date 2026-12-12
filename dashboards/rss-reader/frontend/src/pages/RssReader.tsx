@@ -191,6 +191,8 @@ export default function RssReader() {
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [interestsDraft, setInterestsDraft] = useState("");
+  const [autoSummarizeDraft, setAutoSummarizeDraft] = useState(false);
+  const [autoSummarizeFromDraft, setAutoSummarizeFromDraft] = useState("");
   const [settingsError, setSettingsError] = useState<string | null>(null);
 
   const [toast, setToast] = useState<{ msg: string; err: boolean } | null>(null);
@@ -279,21 +281,35 @@ export default function RssReader() {
     queryFn: async () => {
       const r = await api.settings.$get();
       if (!r.ok) throw new Error("Failed to load settings");
-      return (await r.json()) as { interests: string; updatedAt: number | null };
+      return (await r.json()) as {
+        interests: string;
+        autoSummarize: boolean;
+        autoSummarizeFrom: string;
+        updatedAt: number | null;
+      };
     },
   });
 
   const saveSettingsMutation = useMutation({
-    mutationFn: async (interests: string) => {
-      const r = await api.settings.$put({ json: { interests } });
+    mutationFn: async (vars: {
+      interests: string;
+      autoSummarize: boolean;
+      autoSummarizeFrom: string;
+    }) => {
+      const r = await api.settings.$put({ json: vars });
       if (!r.ok) throw new Error("Failed to save settings");
-      return (await r.json()) as { interests: string; updatedAt: number | null };
+      return (await r.json()) as {
+        interests: string;
+        autoSummarize: boolean;
+        autoSummarizeFrom: string;
+        updatedAt: number | null;
+      };
     },
     onSuccess: (data) => {
       qc.setQueryData(["settings"], data);
       setSettingsOpen(false);
       setSettingsError(null);
-      showToast("Saved ranking interests");
+      showToast("Saved ranking settings");
     },
     onError: (err) => setSettingsError(err instanceof Error ? err.message : String(err)),
   });
@@ -405,7 +421,13 @@ export default function RssReader() {
       if (!item.is_read) {
         stateMutation.mutate({ id: item.id, isRead: true });
       }
-      if (item.rank_score === null && supporting?.ready && !rankingIds.has(item.id)) {
+      const autoEnabled = Boolean(settingsQuery.data?.autoSummarize);
+      const fromStr = settingsQuery.data?.autoSummarizeFrom ?? "";
+      const fromMs = /^\d{4}-\d{2}-\d{2}$/.test(fromStr)
+        ? Date.parse(`${fromStr}T00:00:00.000Z`)
+        : null;
+      const meetsDateCutoff = fromMs === null || !Number.isFinite(fromMs) || item.published_at >= fromMs;
+      if (autoEnabled && meetsDateCutoff && item.rank_score === null && supporting?.ready && !rankingIds.has(item.id)) {
         setRankingIds((prev) => {
           const next = new Set(prev);
           next.add(item.id);
@@ -414,7 +436,14 @@ export default function RssReader() {
         triggerRankMutation.mutate(item.id);
       }
     },
-    [stateMutation, supporting?.ready, rankingIds, triggerRankMutation],
+    [
+      stateMutation,
+      settingsQuery.data?.autoSummarize,
+      settingsQuery.data?.autoSummarizeFrom,
+      supporting?.ready,
+      rankingIds,
+      triggerRankMutation,
+    ],
   );
 
   const subscribeMutation = useMutation({
@@ -814,6 +843,8 @@ export default function RssReader() {
             className="relative size-8 md:size-7"
             onClick={() => {
               setInterestsDraft(settingsQuery.data?.interests ?? "");
+              setAutoSummarizeDraft(Boolean(settingsQuery.data?.autoSummarize));
+              setAutoSummarizeFromDraft(settingsQuery.data?.autoSummarizeFrom ?? "");
               setSettingsError(null);
               setSettingsOpen(true);
             }}
@@ -821,7 +852,7 @@ export default function RssReader() {
             aria-label="Settings"
           >
             <Settings className="size-4 md:size-3.5" />
-            {settingsQuery.data?.interests && (
+            {(settingsQuery.data?.interests || settingsQuery.data?.autoSummarize) && (
               <span className="absolute top-1 right-1 size-1.5 rounded-full bg-primary" />
             )}
           </Button>
@@ -1557,7 +1588,11 @@ export default function RssReader() {
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              saveSettingsMutation.mutate(interestsDraft);
+              saveSettingsMutation.mutate({
+                interests: interestsDraft,
+                autoSummarize: autoSummarizeDraft,
+                autoSummarizeFrom: autoSummarizeFromDraft,
+              });
             }}
             className="w-full max-w-md space-y-4 rounded-xl border bg-card p-5 shadow-lg"
           >
@@ -1567,6 +1602,61 @@ export default function RssReader() {
                 Tell <span className="font-mono">rss-news-ranker</span> what topics you care about and what to downrank.
               </p>
             </div>
+
+            {/* 1. Enable / disable automatic summarization & analysis */}
+            <label
+              htmlFor="rss-auto-summarize"
+              className="flex cursor-pointer items-start justify-between gap-3 rounded-lg border bg-muted/20 px-3 py-2.5"
+            >
+              <div className="min-w-0">
+                <div className="text-xs font-medium text-foreground">
+                  Automatic summarization &amp; analysis
+                </div>
+                <p className="mt-0.5 text-[11px] leading-relaxed text-muted-foreground">
+                  Automatically summarize, categorize, and rank articles using{" "}
+                  <span className="font-mono">rss-news-ranker</span>.
+                </p>
+              </div>
+              <input
+                id="rss-auto-summarize"
+                type="checkbox"
+                checked={autoSummarizeDraft}
+                onChange={(e) => setAutoSummarizeDraft(e.target.checked)}
+                className="mt-0.5 size-4 shrink-0 accent-primary cursor-pointer"
+              />
+            </label>
+
+            {/* 2. Start date from which articles are automatically summarized & analyzed */}
+            <div className={cn("space-y-1.5", !autoSummarizeDraft && "opacity-60")}>
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="rss-auto-summarize-from"
+                  className="text-xs font-medium text-muted-foreground"
+                >
+                  Automatically summarize &amp; analyze articles from
+                </label>
+                {autoSummarizeFromDraft && (
+                  <button
+                    type="button"
+                    onClick={() => setAutoSummarizeFromDraft("")}
+                    className="text-[11px] text-muted-foreground hover:text-foreground underline underline-offset-4 cursor-pointer"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+              <input
+                id="rss-auto-summarize-from"
+                type="date"
+                value={autoSummarizeFromDraft}
+                onChange={(e) => setAutoSummarizeFromDraft(e.target.value)}
+                className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm focus:border-primary focus:outline-none"
+              />
+              <p className="text-[11px] leading-relaxed text-muted-foreground">
+                Only articles published on or after this date will be automatically summarized and analyzed. Leave blank to include all dates.
+              </p>
+            </div>
+
             <div className="space-y-1.5">
               <div className="flex items-center justify-between">
                 <label htmlFor="rss-interests" className="text-xs font-medium text-muted-foreground">
@@ -1580,7 +1670,6 @@ export default function RssReader() {
                 id="rss-interests"
                 rows={5}
                 maxLength={4000}
-                autoFocus
                 value={interestsDraft}
                 onChange={(e) => setInterestsDraft(e.target.value)}
                 placeholder={

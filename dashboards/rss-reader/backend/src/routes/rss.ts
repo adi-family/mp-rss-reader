@@ -4,7 +4,12 @@
 import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
 import { z } from "zod";
-import { checkSupportingParts, clearInFlightRanking, triggerItemRanking } from "../lib/adi";
+import {
+  checkSupportingParts,
+  clearInFlightRanking,
+  runAutoSummarizeSweep,
+  triggerItemRanking,
+} from "../lib/adi";
 import { getStore } from "../lib/db";
 import { refreshAllFeeds, refreshFeed, STARTER_FEEDS, subscribeFeed } from "../lib/fetcher";
 import { buildOpml, parseOpml } from "../lib/opml";
@@ -46,7 +51,13 @@ const opmlImportSchema = z.object({
 });
 
 const preferencesSchema = z.object({
-  interests: z.string().max(4000),
+  interests: z.string().max(4000).optional(),
+  autoSummarize: z.boolean().optional(),
+  autoSummarizeFrom: z
+    .string()
+    .trim()
+    .regex(/^(\d{4}-\d{2}-\d{2})?$/, "Date must be YYYY-MM-DD")
+    .optional(),
 });
 
 export const rssRoutes = new Hono()
@@ -65,7 +76,11 @@ export const rssRoutes = new Hono()
   .put("/settings", zValidator("json", preferencesSchema), (c) => {
     const body = c.req.valid("json");
     const store = getStore();
-    return c.json(store.setPreferences(body));
+    const saved = store.setPreferences(body);
+    if (saved.autoSummarize) {
+      void runAutoSummarizeSweep(store).catch(() => {});
+    }
+    return c.json(saved);
   })
   .get("/feeds", (c) => {
     const store = getStore();
@@ -80,6 +95,9 @@ export const rssRoutes = new Hono()
         folder: body.folder ?? "",
         title: body.title,
       });
+      if (res.inserted > 0) {
+        void runAutoSummarizeSweep(store).catch(() => {});
+      }
       return c.json({
         ...res,
         feeds: store.listFeeds(),
@@ -96,6 +114,9 @@ export const rssRoutes = new Hono()
       STARTER_FEEDS.map((s) => subscribeFeed(store, { url: s.url, title: s.title, folder: s.folder })),
     );
     const added = settled.filter((r) => r.status === "fulfilled").length;
+    if (added > 0) {
+      void runAutoSummarizeSweep(store).catch(() => {});
+    }
     return c.json({ added, feeds: store.listFeeds(), counts: store.counts() });
   })
   .post("/feeds/refresh", zValidator("json", refreshSchema), async (c) => {
@@ -105,9 +126,15 @@ export const rssRoutes = new Hono()
       const feed = store.getFeed(feedId);
       if (!feed) return c.json({ error: "Feed not found" }, 404);
       const result = await refreshFeed(store, feed);
+      if (result.inserted > 0) {
+        void runAutoSummarizeSweep(store).catch(() => {});
+      }
       return c.json({ results: [result], feeds: store.listFeeds(), counts: store.counts() });
     }
     const results = await refreshAllFeeds(store);
+    if (results.some((r) => r.inserted > 0)) {
+      void runAutoSummarizeSweep(store).catch(() => {});
+    }
     return c.json({ results, feeds: store.listFeeds(), counts: store.counts() });
   })
   .patch("/feeds/:id", zValidator("json", updateFeedSchema), (c) => {
@@ -243,6 +270,9 @@ export const rssRoutes = new Hono()
       });
       imported++;
     }
-    if (imported > 0) await refreshAllFeeds(store, 5);
+    if (imported > 0) {
+      await refreshAllFeeds(store, 5);
+      void runAutoSummarizeSweep(store).catch(() => {});
+    }
     return c.json({ imported, skipped, total: parsed.length, feeds: store.listFeeds(), counts: store.counts() });
   });
