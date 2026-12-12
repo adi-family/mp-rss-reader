@@ -662,11 +662,7 @@ export default function RssReader() {
         <div className="flex items-center gap-1.5">
           {supporting?.reachable && supporting.installed && (
             <a
-              href={
-                !supporting.agent.runnable
-                  ? "https://app.adi/settings/agents"
-                  : "https://app.adi/marketplace/adi/rss-reader"
-              }
+              href={`https://app.adi/settings/agents?agent=${encodeURIComponent(supporting.agent.id ?? supporting.agent.name)}`}
               target="_blank"
               rel="noopener noreferrer"
               title={[
@@ -696,7 +692,7 @@ export default function RssReader() {
                 ? "Ranker ready"
                 : !supporting.agent.hasTool
                   ? "Ranker tool unlinked"
-                  : "Ranker needs LLM"}
+                  : "Ranker needs LLM Backend"}
             </a>
           )}
           {mobilePane === "list" && (
