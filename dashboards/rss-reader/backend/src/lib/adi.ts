@@ -252,6 +252,7 @@ export async function triggerItemRanking(
     appUrl?: string;
     fetchImpl?: typeof fetch;
     skipInFlightCheck?: boolean;
+    interests?: string;
   } = {},
 ): Promise<TriggerRankingResult> {
   if (item.rank_score !== null) {
@@ -278,8 +279,16 @@ export async function triggerItemRanking(
   inFlightRankings.set(item.id, now);
 
   const excerpt = (stripHtmlForPrompt(item.content_html || "") || item.summary || "").slice(0, 3500);
+  const interests = opts.interests?.trim() ?? "";
   const message = [
     `Rank RSS article #${item.id} and save it with the \`rank-news\` tool.`,
+    ...(interests
+      ? [
+          "",
+          "Reader interests (strongly bias score and `important` toward these topics/preferences, and downrank topics the reader wants to skip):",
+          interests,
+        ]
+      : []),
     "",
     `ID: ${item.id}`,
     `Feed: ${item.feed_title}`,

@@ -18,6 +18,7 @@ USAGE:
   rank-news <id> --score <1-10> --category <cat> --summary <text> [--important[=true|false]]
   rank-news list [--filter unranked|unread|all|important|ranked] [--limit <n>]
   rank-news get <id>
+  rank-news preferences
 
 RANK PAYLOAD (struct):
   score      number (1-10)   Relevance/quality score (1 = noise, 10 = must-read)
@@ -208,6 +209,15 @@ export async function runCli(
   }
 
   try {
+    if (cmd === "preferences" || cmd === "prefs") {
+      const prefs = await apiJson<{ interests: string; updatedAt: number | null }>(
+        baseUrl,
+        "/api/settings",
+      );
+      out(JSON.stringify(prefs, null, 2));
+      return 0;
+    }
+
     if (cmd === "list") {
       let filter = "unranked";
       let limit = "25";
@@ -220,15 +230,19 @@ export async function runCli(
         else throw new Error(`Unknown list option: ${arg}`);
       }
       const qs = new URLSearchParams({ filter, limit });
-      const data = await apiJson<{
-        items: Array<Record<string, unknown>>;
-        counts: Record<string, number>;
-        hasMore: boolean;
-      }>(baseUrl, `/api/items?${qs.toString()}`);
+      const [data, prefs] = await Promise.all([
+        apiJson<{
+          items: Array<Record<string, unknown>>;
+          counts: Record<string, number>;
+          hasMore: boolean;
+        }>(baseUrl, `/api/items?${qs.toString()}`),
+        apiJson<{ interests?: string }>(baseUrl, "/api/settings").catch(() => ({ interests: "" })),
+      ]);
 
       out(
         JSON.stringify(
           {
+            ...(prefs.interests ? { reader_interests: prefs.interests } : {}),
             counts: data.counts,
             hasMore: data.hasMore,
             items: data.items.map((it) => ({

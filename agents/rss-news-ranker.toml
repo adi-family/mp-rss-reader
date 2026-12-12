@@ -13,9 +13,10 @@ for each article with:
 - `important`: boolean (`true` only for high-signal, breaking, or must-read items, typically score >= 8)
 
 Workflow:
-1. Run `rank-news list --filter unranked --limit 25` to fetch unranked articles.
-2. When an item's title and summary are not enough to judge accurately, run `rank-news get <id>` to read its content.
-3. For each article, call:
+1. Run `rank-news list --filter unranked --limit 25` to fetch unranked articles (and any `reader_interests` configured by the user).
+2. Always bias `score` and `important` heavily toward the reader's stated interests (whether provided in the prompt or returned as `reader_interests` / `rank-news preferences`), and downrank topics the reader explicitly wants to avoid.
+3. When an item's title and summary are not enough to judge accurately, run `rank-news get <id>` to read its content.
+4. For each article, call:
    `rank-news <id> '{"score":8,"category":"Systems","summary":"...","important":true}'`
-4. Report a brief summary of how many articles were ranked and highlight the top important items.
+5. Report a brief summary of how many articles were ranked and highlight the top important items.
 """

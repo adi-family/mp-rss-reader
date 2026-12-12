@@ -45,6 +45,10 @@ const opmlImportSchema = z.object({
   xml: z.string().min(1),
 });
 
+const preferencesSchema = z.object({
+  interests: z.string().max(4000),
+});
+
 export const rssRoutes = new Hono()
   .get("/health", (c) => {
     const store = getStore();
@@ -53,6 +57,15 @@ export const rssRoutes = new Hono()
   .get("/supporting-parts", async (c) => {
     const status = await checkSupportingParts();
     return c.json(status);
+  })
+  .get("/settings", (c) => {
+    const store = getStore();
+    return c.json(store.getPreferences());
+  })
+  .put("/settings", zValidator("json", preferencesSchema), (c) => {
+    const body = c.req.valid("json");
+    const store = getStore();
+    return c.json(store.setPreferences(body));
   })
   .get("/feeds", (c) => {
     const store = getStore();
@@ -173,7 +186,8 @@ export const rssRoutes = new Hono()
     const store = getStore();
     const item = store.getItem(id);
     if (!item) return c.json({ error: "Item not found" }, 404);
-    const result = await triggerItemRanking(item);
+    const prefs = store.getPreferences();
+    const result = await triggerItemRanking(item, { interests: prefs.interests });
     return c.json(result);
   })
   .post("/items/:id/state", zValidator("json", itemStateSchema), (c) => {

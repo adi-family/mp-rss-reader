@@ -19,6 +19,7 @@ import {
   RefreshCw,
   Rss,
   Search,
+  Settings,
   Sparkles,
   Star,
   Sun,
@@ -188,6 +189,10 @@ export default function RssReader() {
   const [editFolder, setEditFolder] = useState("");
   const [editError, setEditError] = useState<string | null>(null);
 
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [interestsDraft, setInterestsDraft] = useState("");
+  const [settingsError, setSettingsError] = useState<string | null>(null);
+
   const [toast, setToast] = useState<{ msg: string; err: boolean } | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -267,6 +272,31 @@ export default function RssReader() {
   });
 
   const supporting = supportingPartsQuery.data ?? null;
+
+  const settingsQuery = useQuery({
+    queryKey: ["settings"],
+    staleTime: 60_000,
+    queryFn: async () => {
+      const r = await api.settings.$get();
+      if (!r.ok) throw new Error("Failed to load settings");
+      return (await r.json()) as { interests: string; updatedAt: number | null };
+    },
+  });
+
+  const saveSettingsMutation = useMutation({
+    mutationFn: async (interests: string) => {
+      const r = await api.settings.$put({ json: { interests } });
+      if (!r.ok) throw new Error("Failed to save settings");
+      return (await r.json()) as { interests: string; updatedAt: number | null };
+    },
+    onSuccess: (data) => {
+      qc.setQueryData(["settings"], data);
+      setSettingsOpen(false);
+      setSettingsError(null);
+      showToast("Saved ranking interests");
+    },
+    onError: (err) => setSettingsError(err instanceof Error ? err.message : String(err)),
+  });
 
   const feeds = feedsQuery.data?.feeds ?? [];
   const counts = itemsQuery.data?.counts ??
@@ -521,10 +551,11 @@ export default function RssReader() {
       if (ev.key === "Escape") {
         if (addOpen) setAddOpen(false);
         else if (editFeed) setEditFeed(null);
+        else if (settingsOpen) setSettingsOpen(false);
         else if (active === searchRef.current) searchRef.current?.blur();
         return;
       }
-      if (typing || addOpen || editFeed) return;
+      if (typing || addOpen || editFeed || settingsOpen) return;
 
       if (ev.key === "/") {
         ev.preventDefault();
@@ -562,7 +593,7 @@ export default function RssReader() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [addOpen, editFeed, items, refreshMutation, scope, selectArticle, selectedId, selectedItem, stateMutation]);
+  }, [addOpen, editFeed, settingsOpen, items, refreshMutation, scope, selectArticle, selectedId, selectedItem, stateMutation]);
 
   const listTitle = useMemo(() => {
     if (scope.type === "all") return "All items";
@@ -777,6 +808,23 @@ export default function RssReader() {
               Done
             </Button>
           )}
+          <Button
+            variant="ghost"
+            size="icon"
+            className="relative size-8 md:size-7"
+            onClick={() => {
+              setInterestsDraft(settingsQuery.data?.interests ?? "");
+              setSettingsError(null);
+              setSettingsOpen(true);
+            }}
+            title="Ranking settings & interests"
+            aria-label="Settings"
+          >
+            <Settings className="size-4 md:size-3.5" />
+            {settingsQuery.data?.interests && (
+              <span className="absolute top-1 right-1 size-1.5 rounded-full bg-primary" />
+            )}
+          </Button>
           <Button
             variant="ghost"
             size="icon"
@@ -1497,6 +1545,62 @@ export default function RssReader() {
           <option key={name} value={name} />
         ))}
       </datalist>
+
+      {/* Settings Modal */}
+      {settingsOpen && (
+        <div
+          className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setSettingsOpen(false);
+          }}
+        >
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              saveSettingsMutation.mutate(interestsDraft);
+            }}
+            className="w-full max-w-md space-y-4 rounded-xl border bg-card p-5 shadow-lg"
+          >
+            <div>
+              <h3 className="text-base font-semibold">Ranking settings</h3>
+              <p className="mt-1 text-xs text-muted-foreground">
+                Tell <span className="font-mono">rss-news-ranker</span> what topics you care about and what to downrank.
+              </p>
+            </div>
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <label htmlFor="rss-interests" className="text-xs font-medium text-muted-foreground">
+                  What are you interested in?
+                </label>
+                <span className="text-[11px] tabular-nums text-muted-foreground">
+                  {interestsDraft.length} / 4000
+                </span>
+              </div>
+              <textarea
+                id="rss-interests"
+                rows={5}
+                maxLength={4000}
+                autoFocus
+                value={interestsDraft}
+                onChange={(e) => setInterestsDraft(e.target.value)}
+                placeholder={
+                  "e.g. Rust, distributed systems, AI agents, local-first software, practical engineering postmortems.\nSkip: crypto hype, routine funding rounds, clickbait."
+                }
+                className="w-full resize-y rounded-md border border-input bg-background px-3 py-2 text-sm leading-relaxed focus:border-primary focus:outline-none"
+              />
+            </div>
+            {settingsError && <p className="text-xs text-destructive">{settingsError}</p>}
+            <div className="flex justify-end gap-2 pt-1">
+              <Button type="button" variant="ghost" size="sm" onClick={() => setSettingsOpen(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" size="sm" disabled={saveSettingsMutation.isPending}>
+                {saveSettingsMutation.isPending ? "Saving…" : "Save"}
+              </Button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* Toast */}
       {toast && (

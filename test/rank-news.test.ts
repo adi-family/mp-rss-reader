@@ -332,16 +332,31 @@ describe("checkSupportingParts", () => {
     };
 
     clearInFlightRanking(999);
-    const first = await triggerItemRanking(item, { appUrl: "http://app.test", fetchImpl: mockFetch });
+    const first = await triggerItemRanking(item, {
+      appUrl: "http://app.test",
+      fetchImpl: mockFetch,
+      interests: "Rust, SQLite internals; skip crypto",
+    });
     expect(first).toEqual({ started: true, agent: "rss-news-ranker", runId: "run-123" });
     expect(runs).toHaveLength(1);
     expect(runs[0]!.name).toBe("rss-news-ranker");
     expect(runs[0]!.message).toContain("rank-news 999");
+    expect(runs[0]!.message).toContain("Rust, SQLite internals; skip crypto");
 
     const second = await triggerItemRanking(item, { appUrl: "http://app.test", fetchImpl: mockFetch });
     expect(second).toEqual({ started: false, reason: "already_running" });
     expect(runs).toHaveLength(1);
 
     clearInFlightRanking(999);
+  });
+
+  test("RssStore persists and retrieves user ranking interests", () => {
+    const store = new RssStore(":memory:");
+    expect(store.getPreferences()).toEqual({ interests: "", updatedAt: null });
+    const saved = store.setPreferences({ interests: "  AI agents and Rust  " });
+    expect(saved.interests).toBe("AI agents and Rust");
+    expect(saved.updatedAt).toBeGreaterThan(0);
+    expect(store.getPreferences().interests).toBe("AI agents and Rust");
+    store.close();
   });
 });

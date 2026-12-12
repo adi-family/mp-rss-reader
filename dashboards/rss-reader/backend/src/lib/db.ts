@@ -64,6 +64,11 @@ export interface Counts {
   unranked: number;
 }
 
+export interface UserPreferences {
+  interests: string;
+  updatedAt: number | null;
+}
+
 export function defaultDbPath(): string {
   if (process.env.RSS_DB_PATH) return process.env.RSS_DB_PATH;
   return join(import.meta.dir, "..", "..", "..", "data", "rss.sqlite");
@@ -141,6 +146,12 @@ export class RssStore {
     this.db.exec(`
       CREATE INDEX IF NOT EXISTS idx_items_rank_score ON items(rank_score DESC, published_at DESC);
       CREATE INDEX IF NOT EXISTS idx_items_rank_important ON items(rank_important, published_at DESC);
+
+      CREATE TABLE IF NOT EXISTS settings (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL DEFAULT '',
+        updated_at INTEGER NOT NULL
+      );
     `);
   }
 
@@ -439,6 +450,30 @@ export class RssStore {
         .run(scope.folder).changes;
     }
     return this.db.query(`UPDATE items SET is_read = 1 WHERE is_read = 0`).run().changes;
+  }
+
+  getPreferences(): UserPreferences {
+    const row = this.db
+      .query<{ value: string; updated_at: number }, [string]>(
+        `SELECT value, updated_at FROM settings WHERE key = ?`,
+      )
+      .get("interests");
+    return {
+      interests: row?.value ?? "",
+      updatedAt: row?.updated_at ?? null,
+    };
+  }
+
+  setPreferences(input: { interests: string }): UserPreferences {
+    const now = Date.now();
+    const cleaned = input.interests.trim();
+    this.db
+      .query(
+        `INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+      )
+      .run("interests", cleaned, now);
+    return { interests: cleaned, updatedAt: now };
   }
 }
 
