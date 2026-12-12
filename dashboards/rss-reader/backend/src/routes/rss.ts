@@ -4,6 +4,7 @@
 import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
 import { z } from "zod";
+import { checkSupportingParts } from "../lib/adi";
 import { getStore } from "../lib/db";
 import { refreshAllFeeds, refreshFeed, STARTER_FEEDS, subscribeFeed } from "../lib/fetcher";
 import { buildOpml, parseOpml } from "../lib/opml";
@@ -48,6 +49,10 @@ export const rssRoutes = new Hono()
   .get("/health", (c) => {
     const store = getStore();
     return c.json({ ok: true, feeds: store.listFeeds().length });
+  })
+  .get("/supporting-parts", async (c) => {
+    const status = await checkSupportingParts();
+    return c.json(status);
   })
   .get("/feeds", (c) => {
     const store = getStore();

@@ -7,13 +7,7 @@ import { discoverFeedsFromHtml, parseFeed, type ParsedFeed } from "./parser.ts";
 const USER_AGENT = "ADI-RSS-Reader/1.0 (+https://github.com/adi-family/mp-rss-reader)";
 const FETCH_TIMEOUT_MS = 12_000;
 
-export const STARTER_FEEDS: Array<{ url: string; title: string; folder: string }> = [
-  { url: "https://hnrss.org/frontpage", title: "Hacker News", folder: "Tech" },
-  { url: "https://lobste.rs/rss", title: "Lobsters", folder: "Tech" },
-  { url: "https://simonwillison.net/atom/everything/", title: "Simon Willison", folder: "Engineering" },
-  { url: "https://blog.rust-lang.org/feed.xml", title: "Rust Blog", folder: "Engineering" },
-  { url: "https://jvns.ca/atom.xml", title: "Julia Evans", folder: "Engineering" },
-];
+export const STARTER_FEEDS: Array<{ url: string; title: string; folder: string }> = [];
 
 export function normalizeUrl(raw: string): string {
   const trimmed = raw.trim();

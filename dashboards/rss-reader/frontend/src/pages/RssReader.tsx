@@ -6,7 +6,6 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  Download,
   ExternalLink,
   Flame,
   Inbox,
@@ -23,7 +22,6 @@ import {
   Star,
   Sun,
   Trash2,
-  Upload,
 } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -76,6 +74,31 @@ interface Counts {
   starred: number;
   important: number;
   unranked: number;
+}
+
+interface SupportingPartsStatus {
+  checkedAt: number;
+  reachable: boolean;
+  error?: string;
+  installed: boolean;
+  ready: boolean;
+  tool: {
+    name: string;
+    installed: boolean;
+    id: string | null;
+    project: string | null;
+    runtime: string | null;
+  };
+  agent: {
+    name: string;
+    installed: boolean;
+    id: string | null;
+    project: string | null;
+    runnable: boolean;
+    running: boolean;
+    hasTool: boolean;
+    backendsCount: number;
+  };
 }
 
 type Scope =
@@ -166,7 +189,6 @@ export default function RssReader() {
   const [toast, setToast] = useState<{ msg: string; err: boolean } | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
-  const opmlInputRef = useRef<HTMLInputElement>(null);
   const readerScrollRef = useRef<HTMLDivElement>(null);
 
   const showToast = useCallback((msg: string, err = false) => {
@@ -230,6 +252,18 @@ export default function RssReader() {
       return (await r.json()) as { item: ItemDetail };
     },
   });
+
+  const supportingPartsQuery = useQuery({
+    queryKey: ["supporting-parts"],
+    staleTime: 30_000,
+    queryFn: async () => {
+      const r = await api["supporting-parts"].$get();
+      if (!r.ok) throw new Error("Failed to check supporting parts");
+      return (await r.json()) as SupportingPartsStatus;
+    },
+  });
+
+  const supporting = supportingPartsQuery.data ?? null;
 
   const feeds = feedsQuery.data?.feeds ?? [];
   const counts = itemsQuery.data?.counts ??
@@ -416,23 +450,6 @@ export default function RssReader() {
       showToast(data.updated > 0 ? `Marked ${data.updated} item(s) read` : "Nothing unread");
       invalidateAll();
       if (selectedId !== null) void qc.invalidateQueries({ queryKey: ["item", selectedId] });
-    },
-    onError: (err) => showToast(err instanceof Error ? err.message : String(err), true),
-  });
-
-  const opmlMutation = useMutation({
-    mutationFn: async (xml: string) => {
-      const r = await api.opml.$post({ json: { xml } });
-      const data = (await r.json()) as { error?: string; imported?: number; skipped?: number; feeds?: Feed[]; counts?: Counts };
-      if (!r.ok) throw new Error(data.error ?? "OPML import failed");
-      return data;
-    },
-    onSuccess: (data) => {
-      if (data.feeds && data.counts) qc.setQueryData(["feeds"], { feeds: data.feeds, counts: data.counts });
-      showToast(
-        `Imported ${data.imported ?? 0} feed(s)${data.skipped ? ` (${data.skipped} already subscribed)` : ""}`,
-      );
-      invalidateAll();
     },
     onError: (err) => showToast(err instanceof Error ? err.message : String(err), true),
   });
@@ -642,7 +659,46 @@ export default function RssReader() {
           </div>
         </div>
 
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1.5">
+          {supporting?.reachable && supporting.installed && (
+            <a
+              href={
+                !supporting.agent.runnable
+                  ? "https://app.adi/settings/agents"
+                  : "https://app.adi/marketplace/adi/rss-reader"
+              }
+              target="_blank"
+              rel="noopener noreferrer"
+              title={[
+                `Tool (${supporting.tool.name}): installed`,
+                `Agent (${supporting.agent.name}): ${
+                  !supporting.agent.hasTool
+                    ? "installed (tool not attached)"
+                    : supporting.agent.runnable
+                      ? "ready"
+                      : "installed (attach an LLM backend)"
+                }`,
+              ].join("\n")}
+              className={cn(
+                "hidden sm:inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors hover:bg-accent",
+                supporting.ready
+                  ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-500"
+                  : "border-amber-500/30 bg-amber-500/10 text-amber-500",
+              )}
+            >
+              <span
+                className={cn(
+                  "size-1.5 rounded-full",
+                  supporting.ready ? "bg-emerald-500" : "bg-amber-500",
+                )}
+              />
+              {supporting.ready
+                ? "Ranker ready"
+                : !supporting.agent.hasTool
+                  ? "Ranker tool unlinked"
+                  : "Ranker needs LLM"}
+            </a>
+          )}
           {mobilePane === "list" && (
             <Button
               variant="ghost"
@@ -828,43 +884,28 @@ export default function RssReader() {
             )}
           </div>
 
-          {/* OPML footer */}
-          <div className="flex items-center gap-1.5 border-t p-2">
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-7 flex-1 gap-1.5 px-2 text-xs text-muted-foreground"
-              disabled={opmlMutation.isPending}
-              onClick={() => opmlInputRef.current?.click()}
-            >
-              <Upload className="size-3" />
-              Import OPML
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              asChild
-              className="h-7 flex-1 gap-1.5 px-2 text-xs text-muted-foreground"
-            >
-              <a href="/api/opml" download="rss-subscriptions.opml">
-                <Download className="size-3" />
-                Export OPML
-              </a>
-            </Button>
-            <input
-              ref={opmlInputRef}
-              type="file"
-              accept=".opml,.xml,text/xml,application/xml"
-              className="hidden"
-              onChange={async (e) => {
-                const file = e.target.files?.[0];
-                e.target.value = "";
-                if (!file) return;
-                showToast("Importing OPML…");
-                opmlMutation.mutate(await file.text());
-              }}
-            />
-          </div>
+          {/* Supporting parts notice when agent/tool is not installed */}
+          {supporting?.reachable && !supporting.installed && (
+            <div className="border-t p-2.5 text-xs text-muted-foreground">
+              <p className="font-medium text-foreground/85">AI features are not available</p>
+              <p className="mt-0.5 leading-relaxed">
+                Install{" "}
+                {[!supporting.agent.installed && supporting.agent.name, !supporting.tool.installed && supporting.tool.name]
+                  .filter(Boolean)
+                  .join(" and ")}{" "}
+                from{" "}
+                <a
+                  href="https://app.adi/marketplace/adi/rss-reader"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-primary underline underline-offset-2"
+                >
+                  Marketplace
+                </a>
+                .
+              </p>
+            </div>
+          )}
         </aside>
 
         {/* Middle Pane: Article List */}

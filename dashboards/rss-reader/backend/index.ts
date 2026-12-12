@@ -12,12 +12,14 @@ if (!existsSync(join(dir, "node_modules", "hono"))) {
     stdout: "inherit",
     stderr: "inherit",
   });
+
   if (install.exitCode !== 0) {
     const fallback = Bun.spawnSync(["bun", "install"], {
       cwd: dir,
       stdout: "inherit",
       stderr: "inherit",
     });
+
     if (fallback.exitCode !== 0) {
       throw new Error(`bun install failed in ${dir} with exit code ${fallback.exitCode}`);
     }

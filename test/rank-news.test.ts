@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { checkSupportingParts } from "../dashboards/rss-reader/backend/src/lib/adi.ts";
 import { RssStore } from "../dashboards/rss-reader/backend/src/lib/db.ts";
 import { parseRankArgs, runCli, validateRankPayload } from "../tools/rank-news.ts";
 
@@ -217,5 +218,76 @@ describe("rank-news CLI", () => {
       expect(ranked.counts.important).toBe(1);
       expect(ranked.counts.unranked).toBe(0);
     });
+  });
+});
+
+describe("checkSupportingParts", () => {
+  const mockFetch = (tools: unknown[], agents: unknown[]): typeof fetch =>
+    (async (input: string | URL | Request) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith("/api/tools")) return Response.json({ tools });
+      if (url.endsWith("/api/agents")) return Response.json({ agents });
+      return new Response("not found", { status: 404 });
+    }) as typeof fetch;
+
+  test("reports missing when neither tool nor agent is installed", async () => {
+    const res = await checkSupportingParts({
+      appUrl: "http://app.test",
+      fetchImpl: mockFetch([], []),
+    });
+    expect(res.reachable).toBe(true);
+    expect(res.installed).toBe(false);
+    expect(res.ready).toBe(false);
+    expect(res.tool.installed).toBe(false);
+    expect(res.agent.installed).toBe(false);
+  });
+
+  test("reports installed=true, ready=false when agent has no LLM backend yet", async () => {
+    const res = await checkSupportingParts({
+      appUrl: "http://app.test",
+      fetchImpl: mockFetch(
+        [{ id: "rank-news", name: "rank-news", runtime: "ts", project: "rss-reader", archived_at: null }],
+        [{ name: "rss-news-ranker", project: "rss-reader", bin_tools: ["rank-news"], backends: [], runnable: false }],
+      ),
+    });
+    expect(res.reachable).toBe(true);
+    expect(res.installed).toBe(true);
+    expect(res.ready).toBe(false);
+    expect(res.agent.hasTool).toBe(true);
+    expect(res.agent.runnable).toBe(false);
+  });
+
+  test("reports ready=true when tool and runnable agent with tool attached are installed", async () => {
+    const res = await checkSupportingParts({
+      appUrl: "http://app.test",
+      fetchImpl: mockFetch(
+        [{ id: "rank-news", name: "rank-news", runtime: "ts", project: "rss-reader", archived_at: null }],
+        [
+          {
+            name: "rss-news-ranker",
+            project: "rss-reader",
+            bin_tools: ["rank-news"],
+            backends: [{ backend: "claude" }],
+            runnable: true,
+          },
+        ],
+      ),
+    });
+    expect(res.installed).toBe(true);
+    expect(res.ready).toBe(true);
+    expect(res.agent.backendsCount).toBe(1);
+  });
+
+  test("handles unreachable control panel gracefully", async () => {
+    const res = await checkSupportingParts({
+      appUrl: "http://app.test",
+      fetchImpl: (async () => {
+        throw new Error("connection refused");
+      }) as unknown as typeof fetch,
+    });
+    expect(res.reachable).toBe(false);
+    expect(res.installed).toBe(false);
+    expect(res.ready).toBe(false);
+    expect(res.error).toContain("connection refused");
   });
 });

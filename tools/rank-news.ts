@@ -9,7 +9,7 @@ export interface RankNewsPayload {
   important: boolean;
 }
 
-const DEFAULT_BASE_URL = "http://rss-reader.adi";
+const DEFAULT_BASE_URL = "https://rss-reader.adi";
 
 const HELP_TEXT = `rank-news — Rank RSS Reader news items (RankNews(id, { score, category, summary, important }))
 
@@ -154,9 +154,22 @@ function stripHtml(html: string): string {
     .trim();
 }
 
+function isLocalAdiUrl(rawUrl: string): boolean {
+  try {
+    const host = new URL(rawUrl).hostname.toLowerCase();
+    return host === "adi" || host.endsWith(".adi");
+  } catch {
+    return false;
+  }
+}
+
 async function apiJson<T>(baseUrl: string, path: string, init?: RequestInit): Promise<T> {
   const url = `${baseUrl}${path}`;
-  const res = await fetch(url, init);
+  const reqInit: RequestInit & { tls?: { rejectUnauthorized: boolean } } = { ...init };
+  if (isLocalAdiUrl(url)) {
+    reqInit.tls = { rejectUnauthorized: false };
+  }
+  const res = await fetch(url, reqInit);
   const text = await res.text();
   let data: unknown;
   try {
