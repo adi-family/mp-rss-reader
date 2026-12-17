@@ -217,34 +217,26 @@ export default function RssReader() {
 
   const [showAgentDrawer, setShowAgentDrawer] = useState(false);
   const [agentDrawerMounted, setAgentDrawerMounted] = useState(false);
-  const [agentDrawerRun, setAgentDrawerRun] = useState<{ agent: string; runId: string } | null>(null);
 
   const openAgentDrawer = () => {
     setAgentDrawerMounted(true);
     setShowAgentDrawer(true);
   };
 
-  const talkAboutArticleMutation = useMutation({
-    mutationFn: async (itemId: number) => {
-      const r = await api.items[":id"].chat.$post({ param: { id: String(itemId) } });
-      const data = (await r.json()) as {
-        started?: boolean;
-        agent?: string;
-        runId?: string;
-        error?: string;
-      };
-      if (!r.ok || !data.started || !data.agent || !data.runId) {
-        throw new Error(data.error ?? "Failed to start conversation");
-      }
-      return { agent: data.agent, runId: data.runId };
-    },
-    onSuccess: ({ agent, runId }) => {
-      setAgentDrawerRun({ agent, runId });
-      setAgentDrawerMounted(true);
-      setShowAgentDrawer(true);
-    },
-    onError: (err) => showToast(err instanceof Error ? err.message : String(err), true),
-  });
+  const articleTalkUrl = (item: ItemSummary, helperId: string) => {
+    const draft = [
+      `Article #${item.id}: "${item.title}"`,
+      `Feed: ${item.feed_title}`,
+      ...(item.link ? [`Link: ${item.link}`] : []),
+      "",
+      "",
+    ].join("\n");
+    const params = new URLSearchParams({
+      agents: helperId,
+      draft,
+    });
+    return `https://app.adi/embed/messanger/full?${params.toString()}`;
+  };
 
   // Refresh feeds/items/settings when the embedded ADI messenger finishes an agent run.
   useEffect(() => {
@@ -1411,21 +1403,17 @@ export default function RssReader() {
                     </Button>
                   </div>
                   {supporting?.reachable && supporting.helper?.installed && supporting.helper.runnable && (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="gap-1.5 px-2.5"
-                      disabled={talkAboutArticleMutation.isPending}
-                      onClick={() => talkAboutArticleMutation.mutate(selectedItem.id)}
-                      title={`Start a conversation with ${supporting.helper.id ?? supporting.helper.name} about this article`}
-                    >
-                      {talkAboutArticleMutation.isPending ? (
-                        <LoaderCircle className="size-3.5 animate-spin text-primary" />
-                      ) : (
+                    <Button variant="outline" size="sm" asChild className="gap-1.5 px-2.5">
+                      <a
+                        href={articleTalkUrl(selectedItem, supporting.helper.id ?? supporting.helper.name)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title={`Open a new tab with ${supporting.helper.id ?? supporting.helper.name} prefilled with this article`}
+                      >
                         <MessageSquare className="size-3.5 text-primary" />
-                      )}
-                      <span className="hidden sm:inline">Talk about this article</span>
-                      <span className="sm:hidden">Discuss</span>
+                        <span className="hidden sm:inline">Talk about this article</span>
+                        <span className="sm:hidden">Discuss</span>
+                      </a>
                     </Button>
                   )}
                   {selectedItem.link && (
@@ -1803,14 +1791,8 @@ export default function RssReader() {
 
       {/* Embedded ADI Messenger Drawer */}
       {agentDrawerMounted && (() => {
-        const helperId = agentDrawerRun?.agent ?? supporting?.helper?.id ?? "rss-news-helper";
-        const embedParams = new URLSearchParams({ agents: helperId });
-        if (agentDrawerRun) {
-          embedParams.set("run", agentDrawerRun.runId);
-          embedParams.set("activeAgent", agentDrawerRun.agent);
-        }
-        const embedUrl = `https://app.adi/embed/messanger/full?${embedParams.toString()}`;
-        const iframeKey = agentDrawerRun ? `${agentDrawerRun.agent}:${agentDrawerRun.runId}` : "default";
+        const helperId = supporting?.helper?.id ?? "rss-news-helper";
+        const embedUrl = `https://app.adi/embed/messanger/full?agents=${encodeURIComponent(helperId)}`;
         return (
           <div
             className={cn(
@@ -1852,7 +1834,6 @@ export default function RssReader() {
                 </div>
               </div>
               <iframe
-                key={iframeKey}
                 src={embedUrl}
                 title="RSS News Helper Messenger"
                 className="flex-1 w-full border-0 bg-background"
