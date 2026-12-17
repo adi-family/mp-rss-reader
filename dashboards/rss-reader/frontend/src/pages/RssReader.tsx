@@ -217,13 +217,15 @@ export default function RssReader() {
 
   const [showAgentDrawer, setShowAgentDrawer] = useState(false);
   const [agentDrawerMounted, setAgentDrawerMounted] = useState(false);
+  const [agentDrawerInitialDraft, setAgentDrawerInitialDraft] = useState("");
+  const agentIframeRef = useRef<HTMLIFrameElement>(null);
 
   const openAgentDrawer = () => {
     setAgentDrawerMounted(true);
     setShowAgentDrawer(true);
   };
 
-  const articleTalkUrl = (item: ItemSummary, helperId: string) => {
+  const openArticleInDrawer = (item: ItemSummary) => {
     const draft = [
       `Article #${item.id}: "${item.title}"`,
       `Feed: ${item.feed_title}`,
@@ -231,11 +233,17 @@ export default function RssReader() {
       "",
       "",
     ].join("\n");
-    const params = new URLSearchParams({
-      agents: helperId,
-      draft,
-    });
-    return `https://app.adi/embed/messanger/full?${params.toString()}`;
+    if (agentDrawerMounted && agentIframeRef.current?.contentWindow) {
+      agentIframeRef.current.contentWindow.postMessage(
+        { type: "adi:embed:prefill", draft, newChat: true },
+        "*",
+      );
+      setShowAgentDrawer(true);
+    } else {
+      setAgentDrawerInitialDraft(draft);
+      setAgentDrawerMounted(true);
+      setShowAgentDrawer(true);
+    }
   };
 
   // Refresh feeds/items/settings when the embedded ADI messenger finishes an agent run.
@@ -1403,17 +1411,16 @@ export default function RssReader() {
                     </Button>
                   </div>
                   {supporting?.reachable && supporting.helper?.installed && supporting.helper.runnable && (
-                    <Button variant="outline" size="sm" asChild className="gap-1.5 px-2.5">
-                      <a
-                        href={articleTalkUrl(selectedItem, supporting.helper.id ?? supporting.helper.name)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        title={`Open a new tab with ${supporting.helper.id ?? supporting.helper.name} prefilled with this article`}
-                      >
-                        <MessageSquare className="size-3.5 text-primary" />
-                        <span className="hidden sm:inline">Talk about this article</span>
-                        <span className="sm:hidden">Discuss</span>
-                      </a>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="gap-1.5 px-2.5"
+                      onClick={() => openArticleInDrawer(selectedItem)}
+                      title={`Open agent drawer prefilled with this article (${supporting.helper.id ?? supporting.helper.name})`}
+                    >
+                      <MessageSquare className="size-3.5 text-primary" />
+                      <span className="hidden sm:inline">Talk about this article</span>
+                      <span className="sm:hidden">Discuss</span>
                     </Button>
                   )}
                   {selectedItem.link && (
@@ -1792,7 +1799,12 @@ export default function RssReader() {
       {/* Embedded ADI Messenger Drawer */}
       {agentDrawerMounted && (() => {
         const helperId = supporting?.helper?.id ?? "rss-news-helper";
-        const embedUrl = `https://app.adi/embed/messanger/full?agents=${encodeURIComponent(helperId)}`;
+        const embedParams = new URLSearchParams({ agents: helperId });
+        if (agentDrawerInitialDraft) {
+          embedParams.set("draft", agentDrawerInitialDraft);
+        }
+        const embedUrl = `https://app.adi/embed/messanger/full?${embedParams.toString()}`;
+        const newTabUrl = `https://app.adi/embed/messanger/full?agents=${encodeURIComponent(helperId)}`;
         return (
           <div
             className={cn(
@@ -1814,7 +1826,7 @@ export default function RssReader() {
                 </div>
                 <div className="flex items-center gap-1.5">
                   <a
-                    href={embedUrl}
+                    href={newTabUrl}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="rounded p-1.5 text-muted-foreground hover:text-foreground"
@@ -1834,6 +1846,7 @@ export default function RssReader() {
                 </div>
               </div>
               <iframe
+                ref={agentIframeRef}
                 src={embedUrl}
                 title="RSS News Helper Messenger"
                 className="flex-1 w-full border-0 bg-background"
