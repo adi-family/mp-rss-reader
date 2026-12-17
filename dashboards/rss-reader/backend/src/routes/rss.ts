@@ -8,6 +8,7 @@ import {
   checkSupportingParts,
   clearInFlightRanking,
   runAutoSummarizeSweep,
+  startArticleChat,
   triggerItemRanking,
 } from "../lib/adi";
 import { getStore } from "../lib/db";
@@ -215,6 +216,18 @@ export const rssRoutes = new Hono()
     if (!item) return c.json({ error: "Item not found" }, 404);
     const prefs = store.getPreferences();
     const result = await triggerItemRanking(item, { interests: prefs.interests });
+    return c.json(result);
+  })
+  .post("/items/:id/chat", async (c) => {
+    const id = Number(c.req.param("id"));
+    if (!Number.isInteger(id) || id <= 0) return c.json({ error: "Invalid item id" }, 400);
+    const store = getStore();
+    const item = store.getItem(id);
+    if (!item) return c.json({ error: "Item not found" }, 404);
+    const result = await startArticleChat(item);
+    if (!result.started) {
+      return c.json(result, result.reason === "not_ready" ? 409 : 502);
+    }
     return c.json(result);
   })
   .post("/items/:id/state", zValidator("json", itemStateSchema), (c) => {

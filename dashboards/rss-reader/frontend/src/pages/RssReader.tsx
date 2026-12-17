@@ -217,11 +217,34 @@ export default function RssReader() {
 
   const [showAgentDrawer, setShowAgentDrawer] = useState(false);
   const [agentDrawerMounted, setAgentDrawerMounted] = useState(false);
+  const [agentDrawerRun, setAgentDrawerRun] = useState<{ agent: string; runId: string } | null>(null);
 
   const openAgentDrawer = () => {
     setAgentDrawerMounted(true);
     setShowAgentDrawer(true);
   };
+
+  const talkAboutArticleMutation = useMutation({
+    mutationFn: async (itemId: number) => {
+      const r = await api.items[":id"].chat.$post({ param: { id: String(itemId) } });
+      const data = (await r.json()) as {
+        started?: boolean;
+        agent?: string;
+        runId?: string;
+        error?: string;
+      };
+      if (!r.ok || !data.started || !data.agent || !data.runId) {
+        throw new Error(data.error ?? "Failed to start conversation");
+      }
+      return { agent: data.agent, runId: data.runId };
+    },
+    onSuccess: ({ agent, runId }) => {
+      setAgentDrawerRun({ agent, runId });
+      setAgentDrawerMounted(true);
+      setShowAgentDrawer(true);
+    },
+    onError: (err) => showToast(err instanceof Error ? err.message : String(err), true),
+  });
 
   // Refresh feeds/items/settings when the embedded ADI messenger finishes an agent run.
   useEffect(() => {
@@ -1387,6 +1410,24 @@ export default function RssReader() {
                       <ChevronRight className="size-4" />
                     </Button>
                   </div>
+                  {supporting?.reachable && supporting.helper?.installed && supporting.helper.runnable && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="gap-1.5 px-2.5"
+                      disabled={talkAboutArticleMutation.isPending}
+                      onClick={() => talkAboutArticleMutation.mutate(selectedItem.id)}
+                      title={`Start a conversation with ${supporting.helper.id ?? supporting.helper.name} about this article`}
+                    >
+                      {talkAboutArticleMutation.isPending ? (
+                        <LoaderCircle className="size-3.5 animate-spin text-primary" />
+                      ) : (
+                        <MessageSquare className="size-3.5 text-primary" />
+                      )}
+                      <span className="hidden sm:inline">Talk about this article</span>
+                      <span className="sm:hidden">Discuss</span>
+                    </Button>
+                  )}
                   {selectedItem.link && (
                     <Button variant="outline" size="sm" asChild className="gap-1.5 px-2.5">
                       <a
@@ -1761,59 +1802,66 @@ export default function RssReader() {
       )}
 
       {/* Embedded ADI Messenger Drawer */}
-      {agentDrawerMounted && (
-        <div
-          className={cn(
-            "fixed inset-0 z-50 flex justify-end bg-black/55 backdrop-blur-xs",
-            !showAgentDrawer && "hidden",
-          )}
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setShowAgentDrawer(false);
-          }}
-        >
-          <div className="flex h-full w-full max-w-4xl flex-col border-l border-border bg-card shadow-2xl">
-            <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border px-4">
-              <div className="flex items-center gap-2 text-xs font-semibold">
-                <MessageSquare className="size-4 text-primary" />
-                <span>Talk with Agent</span>
-                <span className="font-normal text-muted-foreground">
-                  · {supporting?.helper?.id ?? "rss-news-helper"}
-                </span>
+      {agentDrawerMounted && (() => {
+        const helperId = agentDrawerRun?.agent ?? supporting?.helper?.id ?? "rss-news-helper";
+        const embedParams = new URLSearchParams({ agents: helperId });
+        if (agentDrawerRun) {
+          embedParams.set("run", agentDrawerRun.runId);
+          embedParams.set("activeAgent", agentDrawerRun.agent);
+        }
+        const embedUrl = `https://app.adi/embed/messanger/full?${embedParams.toString()}`;
+        const iframeKey = agentDrawerRun ? `${agentDrawerRun.agent}:${agentDrawerRun.runId}` : "default";
+        return (
+          <div
+            className={cn(
+              "fixed inset-0 z-50 flex justify-end bg-black/55 backdrop-blur-xs",
+              !showAgentDrawer && "hidden",
+            )}
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setShowAgentDrawer(false);
+            }}
+          >
+            <div className="flex h-full w-full max-w-4xl flex-col border-l border-border bg-card shadow-2xl">
+              <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border px-4">
+                <div className="flex items-center gap-2 text-xs font-semibold">
+                  <MessageSquare className="size-4 text-primary" />
+                  <span>Talk with Agent</span>
+                  <span className="font-normal text-muted-foreground">
+                    · {helperId}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <a
+                    href={embedUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="rounded p-1.5 text-muted-foreground hover:text-foreground"
+                    title="Open in new tab"
+                  >
+                    <ExternalLink className="size-3.5" />
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => setShowAgentDrawer(false)}
+                    className="rounded p-1 text-muted-foreground hover:text-foreground cursor-pointer"
+                    title="Close"
+                    aria-label="Close agent chat"
+                  >
+                    <X className="size-4" />
+                  </button>
+                </div>
               </div>
-              <div className="flex items-center gap-1.5">
-                <a
-                  href={`https://app.adi/embed/messanger/full?agents=${encodeURIComponent(
-                    supporting?.helper?.id ?? "rss-news-helper",
-                  )}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="rounded p-1.5 text-muted-foreground hover:text-foreground"
-                  title="Open in new tab"
-                >
-                  <ExternalLink className="size-3.5" />
-                </a>
-                <button
-                  type="button"
-                  onClick={() => setShowAgentDrawer(false)}
-                  className="rounded p-1 text-muted-foreground hover:text-foreground cursor-pointer"
-                  title="Close"
-                  aria-label="Close agent chat"
-                >
-                  <X className="size-4" />
-                </button>
-              </div>
+              <iframe
+                key={iframeKey}
+                src={embedUrl}
+                title="RSS News Helper Messenger"
+                className="flex-1 w-full border-0 bg-background"
+                allow="clipboard-read; clipboard-write; microphone"
+              />
             </div>
-            <iframe
-              src={`https://app.adi/embed/messanger/full?agents=${encodeURIComponent(
-                supporting?.helper?.id ?? "rss-news-helper",
-              )}`}
-              title="RSS News Helper Messenger"
-              className="flex-1 w-full border-0 bg-background"
-              allow="clipboard-read; clipboard-write; microphone"
-            />
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Toast */}
       {toast && (

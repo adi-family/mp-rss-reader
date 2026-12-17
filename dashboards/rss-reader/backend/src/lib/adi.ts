@@ -426,6 +426,106 @@ export async function triggerItemRanking(
   }
 }
 
+export interface StartArticleChatResult {
+  started: boolean;
+  reason?: "not_ready" | "error";
+  agent?: string;
+  runId?: string;
+  error?: string;
+}
+
+export async function startArticleChat(
+  item: Pick<
+    ItemDetailRow,
+    | "id"
+    | "title"
+    | "feed_title"
+    | "author"
+    | "link"
+    | "summary"
+    | "content_html"
+    | "rank_score"
+    | "rank_category"
+    | "rank_summary"
+  >,
+  opts: {
+    appUrl?: string;
+    fetchImpl?: typeof fetch;
+  } = {},
+): Promise<StartArticleChatResult> {
+  const baseUrl = (opts.appUrl ?? process.env.ADI_APP_URL ?? DEFAULT_APP_URL).replace(/\/+$/, "");
+  const fetchImpl = opts.fetchImpl ?? fetch;
+
+  const status = await checkSupportingParts({ appUrl: baseUrl, fetchImpl });
+  if (!status.helper.installed || !status.helper.runnable || !status.helper.id) {
+    return {
+      started: false,
+      reason: "not_ready",
+      error: "rss-news-helper is not ready — attach an LLM backend in ADI Settings → Agents.",
+    };
+  }
+
+  const excerpt = (stripHtmlForPrompt(item.content_html || "") || item.summary || "").slice(0, 3000);
+  const message = [
+    `Let's talk about RSS article #${item.id}: "${item.title}"`,
+    "",
+    `Feed: ${item.feed_title}`,
+    ...(item.author ? [`Author: ${item.author}`] : []),
+    ...(item.link ? [`Link: ${item.link}`] : []),
+    ...(item.rank_score !== null
+      ? [`Rank: ${item.rank_score}/10${item.rank_category ? ` (${item.rank_category})` : ""}`]
+      : []),
+    ...(item.rank_summary ? [`AI Takeaway: ${item.rank_summary}`] : []),
+    "",
+    excerpt ? `Excerpt:\n${excerpt}` : "Content: (title only)",
+    "",
+    "Give me a concise breakdown of the key points and interesting angles, and let's discuss it (you can also fetch full details or edit anything in RSS Reader with `rss-helper`).",
+  ].join("\n");
+
+  const url = `${baseUrl}/api/agents/run`;
+  const init: RequestInit & { tls?: { rejectUnauthorized: boolean } } = {
+    method: "POST",
+    signal: AbortSignal.timeout(10000),
+    headers: { "content-type": "application/json", accept: "application/json" },
+    body: JSON.stringify({
+      name: status.helper.id,
+      message,
+      launched_by: "human",
+    }),
+  };
+  if (isLocalAdiUrl(url)) {
+    init.tls = { rejectUnauthorized: false };
+  }
+
+  try {
+    const res = await fetchImpl(url, init);
+    const data = (await res.json().catch(() => ({}))) as {
+      run_id?: string;
+      id?: string;
+      error?: string;
+    };
+    const runId = data.run_id ?? data.id;
+    if (!res.ok || !runId) {
+      return {
+        started: false,
+        reason: "error",
+        error: data.error ?? `HTTP ${res.status}`,
+      };
+    }
+    return {
+      started: true,
+      agent: status.helper.id,
+      runId,
+    };
+  } catch (err) {
+    return {
+      started: false,
+      reason: "error",
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
 let autoSweepInProgress = false;
 
 /**

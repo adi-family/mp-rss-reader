@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { checkSupportingParts } from "../dashboards/rss-reader/backend/src/lib/adi.ts";
+import { checkSupportingParts, startArticleChat } from "../dashboards/rss-reader/backend/src/lib/adi.ts";
 import { RssStore } from "../dashboards/rss-reader/backend/src/lib/db.ts";
 import { getSchema, runCli, runSql } from "../tools/rss-helper.ts";
 
@@ -113,5 +113,63 @@ describe("rss-helper CLI & SQLite", () => {
     expect(status.helper.id).toBe("rss-news-helper");
     expect(status.helper.hasTool).toBe(true);
     expect(status.helperTool.installed).toBe(true);
+  });
+
+  test("startArticleChat launches a human conversation with rss-news-helper and returns runId", async () => {
+    let postedBody: Record<string, unknown> | null = null;
+    const mockFetch = (async (url: string | URL | Request, init?: RequestInit) => {
+      const s = String(url);
+      if (s.endsWith("/api/tools")) {
+        return new Response(
+          JSON.stringify({ tools: [{ id: "rss-helper", bin_name: "rss-helper", project: "rss-reader" }] }),
+          { status: 200 },
+        );
+      }
+      if (s.endsWith("/api/agents")) {
+        return new Response(
+          JSON.stringify({
+            agents: [
+              {
+                name: "rss-news-helper",
+                project: "rss-reader",
+                bin_tools: ["rss-helper"],
+                backends: [{ id: "anthropic" }],
+                runnable: true,
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (s.endsWith("/api/agents/run") && init?.method === "POST") {
+        postedBody = JSON.parse(String(init.body));
+        return new Response(JSON.stringify({ run_id: "run-article-42" }), { status: 200 });
+      }
+      return new Response("not found", { status: 404 });
+    }) as typeof fetch;
+
+    const res = await startArticleChat(
+      {
+        id: 42,
+        title: "SQLite WAL Deep Dive",
+        feed_title: "Systems Blog",
+        author: "Ada",
+        link: "https://example.com/wal",
+        summary: "How WAL works.",
+        content_html: "<p>Write-ahead logging details.</p>",
+        rank_score: 9,
+        rank_category: "Systems",
+        rank_summary: "Clear breakdown of SQLite WAL internals.",
+      },
+      { appUrl: "https://app.adi", fetchImpl: mockFetch },
+    );
+
+    expect(res.started).toBe(true);
+    expect(res.agent).toBe("rss-news-helper");
+    expect(res.runId).toBe("run-article-42");
+    expect(postedBody?.name).toBe("rss-news-helper");
+    expect(postedBody?.launched_by).toBe("human");
+    expect(String(postedBody?.message)).toContain("SQLite WAL Deep Dive");
+    expect(String(postedBody?.message)).toContain("#42");
   });
 });
