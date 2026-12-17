@@ -14,6 +14,7 @@ A fast, self-hosted RSS, Atom, RDF, and JSON Feed reader with local SQLite stora
 
 - **Universal feed support** — RSS 2.0, RSS 1.0 (RDF), Atom 1.0, and JSON Feed 1.0/1.1, with automatic `<link rel="alternate">` discovery from any site URL.
 - **AI-powered triage** — `rss-news-ranker` scores articles 1–10, tags categories, writes 1–2 sentence takeaways, and flags must-read items with an **Important** badge.
+- **Talk with Agent** — Open the built-in **Talk with Agent** slide-over drawer to chat directly with `rss-news-ranker` via the embedded ADI messenger and see feed updates live.
 - **Biased to your interests** — Configure what you care about (and what to downrank) in **Ranking settings** so the agent ranks for *your* taste.
 - **Clean 3-pane reading** — Dark & light themes, sanitized HTML rendering, folders, instant search, starring, mobile drill-down layout, and full keyboard navigation (`j`/`k`, `m`, `s`, `o`, `r`, `/`, `a`).
 - **Local-first storage** — Everything lives in a local SQLite database (`data/rss.sqlite` via `bun:sqlite`) with conditional GET (`ETag` / `Last-Modified`) refreshes.

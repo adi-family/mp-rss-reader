@@ -13,6 +13,7 @@ import {
   Mail,
   MailOpen,
   Menu,
+  MessageSquare,
   Moon,
   MoreHorizontal,
   Plus,
@@ -24,6 +25,7 @@ import {
   Star,
   Sun,
   Trash2,
+  X,
 } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -194,6 +196,30 @@ export default function RssReader() {
   const [autoSummarizeDraft, setAutoSummarizeDraft] = useState(false);
   const [autoSummarizeFromDraft, setAutoSummarizeFromDraft] = useState("");
   const [settingsError, setSettingsError] = useState<string | null>(null);
+
+  const [showAgentDrawer, setShowAgentDrawer] = useState(false);
+  const [agentDrawerMounted, setAgentDrawerMounted] = useState(false);
+
+  const openAgentDrawer = () => {
+    setAgentDrawerMounted(true);
+    setShowAgentDrawer(true);
+  };
+
+  // Refresh feeds/items/settings when the embedded ADI messenger finishes an agent run.
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      if (event.data && typeof event.data === "object" && event.data.type === "adi:embed:run-finished") {
+        qc.invalidateQueries({ queryKey: ["items"] });
+        qc.invalidateQueries({ queryKey: ["feeds"] });
+        qc.invalidateQueries({ queryKey: ["settings"] });
+        if (selectedId !== null) {
+          qc.invalidateQueries({ queryKey: ["item", selectedId] });
+        }
+      }
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [qc, selectedId]);
 
   const [toast, setToast] = useState<{ msg: string; err: boolean } | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -578,13 +604,14 @@ export default function RssReader() {
         active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA" || active.isContentEditable);
 
       if (ev.key === "Escape") {
-        if (addOpen) setAddOpen(false);
+        if (showAgentDrawer) setShowAgentDrawer(false);
+        else if (addOpen) setAddOpen(false);
         else if (editFeed) setEditFeed(null);
         else if (settingsOpen) setSettingsOpen(false);
         else if (active === searchRef.current) searchRef.current?.blur();
         return;
       }
-      if (typing || addOpen || editFeed || settingsOpen) return;
+      if (typing || showAgentDrawer || addOpen || editFeed || settingsOpen) return;
 
       if (ev.key === "/") {
         ev.preventDefault();
@@ -622,7 +649,7 @@ export default function RssReader() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [addOpen, editFeed, settingsOpen, items, refreshMutation, scope, selectArticle, selectedId, selectedItem, stateMutation]);
+  }, [showAgentDrawer, addOpen, editFeed, settingsOpen, items, refreshMutation, scope, selectArticle, selectedId, selectedItem, stateMutation]);
 
   const listTitle = useMemo(() => {
     if (scope.type === "all") return "All items";
@@ -777,39 +804,35 @@ export default function RssReader() {
 
         <div className="flex items-center gap-1.5">
           {supporting?.reachable && supporting.installed && (
-            <a
-              href={`https://app.adi/settings/agents?agent=${encodeURIComponent(supporting.agent.id ?? supporting.agent.name)}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              title={[
-                `Tool (${supporting.tool.name}): installed`,
-                `Agent (${supporting.agent.name}): ${
-                  !supporting.agent.hasTool
-                    ? "installed (tool not attached)"
-                    : supporting.agent.runnable
-                      ? "ready"
+            supporting.ready ? (
+              <button
+                type="button"
+                onClick={openAgentDrawer}
+                title={`Talk with ${supporting.agent.id ?? supporting.agent.name}`}
+                className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-accent cursor-pointer"
+              >
+                <MessageSquare className="size-3.5 text-primary" />
+                <span className="hidden sm:inline">Talk with Agent</span>
+              </button>
+            ) : (
+              <a
+                href={`https://app.adi/settings/agents?agent=${encodeURIComponent(supporting.agent.id ?? supporting.agent.name)}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                title={[
+                  `Tool (${supporting.tool.name}): installed`,
+                  `Agent (${supporting.agent.name}): ${
+                    !supporting.agent.hasTool
+                      ? "installed (tool not attached)"
                       : "installed (attach an LLM backend)"
-                }`,
-              ].join("\n")}
-              className={cn(
-                "hidden sm:inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors hover:bg-accent",
-                supporting.ready
-                  ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-500"
-                  : "border-amber-500/30 bg-amber-500/10 text-amber-500",
-              )}
-            >
-              <span
-                className={cn(
-                  "size-1.5 rounded-full",
-                  supporting.ready ? "bg-emerald-500" : "bg-amber-500",
-                )}
-              />
-              {supporting.ready
-                ? "Ranker ready"
-                : !supporting.agent.hasTool
-                  ? "Ranker tool unlinked"
-                  : "Ranker needs LLM Backend"}
-            </a>
+                  }`,
+                ].join("\n")}
+                className="hidden sm:inline-flex items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-0.5 text-[11px] font-medium text-amber-500 transition-colors hover:bg-accent"
+              >
+                <span className="size-1.5 rounded-full bg-amber-500" />
+                {!supporting.agent.hasTool ? "Ranker tool unlinked" : "Ranker needs LLM Backend"}
+              </a>
+            )
           )}
           {mobilePane === "list" && (
             <Button
@@ -1688,6 +1711,61 @@ export default function RssReader() {
               </Button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Embedded ADI Messenger Drawer */}
+      {agentDrawerMounted && (
+        <div
+          className={cn(
+            "fixed inset-0 z-50 flex justify-end bg-black/55 backdrop-blur-xs",
+            !showAgentDrawer && "hidden",
+          )}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowAgentDrawer(false);
+          }}
+        >
+          <div className="flex h-full w-full max-w-4xl flex-col border-l border-border bg-card shadow-2xl">
+            <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border px-4">
+              <div className="flex items-center gap-2 text-xs font-semibold">
+                <MessageSquare className="size-4 text-primary" />
+                <span>Talk with Agent</span>
+                <span className="font-normal text-muted-foreground">
+                  · {supporting?.agent.id ?? "rss-news-ranker"}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <a
+                  href={`https://app.adi/embed/messanger/full?agents=${encodeURIComponent(
+                    supporting?.agent.id ?? "rss-news-ranker",
+                  )}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="rounded p-1.5 text-muted-foreground hover:text-foreground"
+                  title="Open in new tab"
+                >
+                  <ExternalLink className="size-3.5" />
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setShowAgentDrawer(false)}
+                  className="rounded p-1 text-muted-foreground hover:text-foreground cursor-pointer"
+                  title="Close"
+                  aria-label="Close agent chat"
+                >
+                  <X className="size-4" />
+                </button>
+              </div>
+            </div>
+            <iframe
+              src={`https://app.adi/embed/messanger/full?agents=${encodeURIComponent(
+                supporting?.agent.id ?? "rss-news-ranker",
+              )}`}
+              title="RSS News Ranker Messenger"
+              className="flex-1 w-full border-0 bg-background"
+              allow="clipboard-read; clipboard-write; microphone"
+            />
+          </div>
         </div>
       )}
 
