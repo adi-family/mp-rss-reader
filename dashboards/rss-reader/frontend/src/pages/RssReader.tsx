@@ -103,6 +103,24 @@ interface SupportingPartsStatus {
     hasTool: boolean;
     backendsCount: number;
   };
+  helperReady?: boolean;
+  helperTool?: {
+    name: string;
+    installed: boolean;
+    id: string | null;
+    project: string | null;
+    runtime: string | null;
+  };
+  helper?: {
+    name: string;
+    installed: boolean;
+    id: string | null;
+    project: string | null;
+    runnable: boolean;
+    running: boolean;
+    hasTool: boolean;
+    backendsCount: number;
+  };
 }
 
 type Scope =
@@ -803,12 +821,12 @@ export default function RssReader() {
         </div>
 
         <div className="flex items-center gap-1.5">
-          {supporting?.reachable && supporting.installed && (
-            supporting.ready ? (
+          {supporting?.reachable && supporting.helper?.installed && (
+            supporting.helper.runnable ? (
               <button
                 type="button"
                 onClick={openAgentDrawer}
-                title={`Talk with ${supporting.agent.id ?? supporting.agent.name}`}
+                title={`Talk with ${supporting.helper.id ?? supporting.helper.name}`}
                 className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-accent cursor-pointer"
               >
                 <MessageSquare className="size-3.5 text-primary" />
@@ -816,23 +834,51 @@ export default function RssReader() {
               </button>
             ) : (
               <a
-                href={`https://app.adi/settings/agents?agent=${encodeURIComponent(supporting.agent.id ?? supporting.agent.name)}`}
+                href={`https://app.adi/settings/agents?agent=${encodeURIComponent(supporting.helper.id ?? supporting.helper.name)}`}
                 target="_blank"
                 rel="noopener noreferrer"
-                title={[
-                  `Tool (${supporting.tool.name}): installed`,
-                  `Agent (${supporting.agent.name}): ${
-                    !supporting.agent.hasTool
-                      ? "installed (tool not attached)"
-                      : "installed (attach an LLM backend)"
-                  }`,
-                ].join("\n")}
+                title={`Attach an LLM backend to ${supporting.helper.name} in ADI Settings`}
                 className="hidden sm:inline-flex items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-0.5 text-[11px] font-medium text-amber-500 transition-colors hover:bg-accent"
               >
                 <span className="size-1.5 rounded-full bg-amber-500" />
-                {!supporting.agent.hasTool ? "Ranker tool unlinked" : "Ranker needs LLM Backend"}
+                Setup Helper
               </a>
             )
+          )}
+          {supporting?.reachable && supporting.installed && (
+            <a
+              href={`https://app.adi/settings/agents?agent=${encodeURIComponent(supporting.agent.id ?? supporting.agent.name)}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              title={[
+                `Tool (${supporting.tool.name}): installed`,
+                `Agent (${supporting.agent.name}): ${
+                  !supporting.agent.hasTool
+                    ? "installed (tool not attached)"
+                    : supporting.agent.runnable
+                      ? "ready"
+                      : "installed (attach an LLM backend)"
+                }`,
+              ].join("\n")}
+              className={cn(
+                "hidden sm:inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors hover:bg-accent",
+                supporting.ready
+                  ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-500"
+                  : "border-amber-500/30 bg-amber-500/10 text-amber-500",
+              )}
+            >
+              <span
+                className={cn(
+                  "size-1.5 rounded-full",
+                  supporting.ready ? "bg-emerald-500" : "bg-amber-500",
+                )}
+              />
+              {supporting.ready
+                ? "Ranker ready"
+                : !supporting.agent.hasTool
+                  ? "Ranker tool unlinked"
+                  : "Ranker needs LLM Backend"}
+            </a>
           )}
           {mobilePane === "list" && (
             <Button
@@ -1731,13 +1777,13 @@ export default function RssReader() {
                 <MessageSquare className="size-4 text-primary" />
                 <span>Talk with Agent</span>
                 <span className="font-normal text-muted-foreground">
-                  · {supporting?.agent.id ?? "rss-news-ranker"}
+                  · {supporting?.helper?.id ?? "rss-news-helper"}
                 </span>
               </div>
               <div className="flex items-center gap-1.5">
                 <a
                   href={`https://app.adi/embed/messanger/full?agents=${encodeURIComponent(
-                    supporting?.agent.id ?? "rss-news-ranker",
+                    supporting?.helper?.id ?? "rss-news-helper",
                   )}`}
                   target="_blank"
                   rel="noopener noreferrer"
@@ -1759,9 +1805,9 @@ export default function RssReader() {
             </div>
             <iframe
               src={`https://app.adi/embed/messanger/full?agents=${encodeURIComponent(
-                supporting?.agent.id ?? "rss-news-ranker",
+                supporting?.helper?.id ?? "rss-news-helper",
               )}`}
-              title="RSS News Ranker Messenger"
+              title="RSS News Helper Messenger"
               className="flex-1 w-full border-0 bg-background"
               allow="clipboard-read; clipboard-write; microphone"
             />

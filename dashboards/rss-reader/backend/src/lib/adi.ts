@@ -27,12 +27,16 @@ export interface SupportingPartsStatus {
   checkedAt: number;
   reachable: boolean;
   error?: string;
-  /** True when both the tool and agent are installed. */
+  /** True when both the ranker tool and ranker agent are installed. */
   installed: boolean;
-  /** True when installed, agent has the tool attached, and agent has a runnable LLM backend. */
+  /** True when installed, ranker agent has the tool attached, and has a runnable LLM backend. */
   ready: boolean;
   tool: SupportingToolStatus;
   agent: SupportingAgentStatus;
+  /** True when rss-news-helper is installed, has rss-helper attached, and has a runnable LLM backend. */
+  helperReady: boolean;
+  helperTool: SupportingToolStatus;
+  helper: SupportingAgentStatus;
 }
 
 interface AdiToolRow {
@@ -56,6 +60,8 @@ interface AdiAgentRow {
 const DEFAULT_APP_URL = "https://app.adi";
 const DEFAULT_TOOL_NAME = "rank-news";
 const DEFAULT_AGENT_NAME = "rss-news-ranker";
+const DEFAULT_HELPER_TOOL_NAME = "rss-helper";
+const DEFAULT_HELPER_AGENT_NAME = "rss-news-helper";
 
 export function isLocalAdiUrl(rawUrl: string): boolean {
   try {
@@ -114,12 +120,16 @@ export async function checkSupportingParts(opts: {
   appUrl?: string;
   toolName?: string;
   agentName?: string;
+  helperToolName?: string;
+  helperAgentName?: string;
   project?: string;
   fetchImpl?: typeof fetch;
 } = {}): Promise<SupportingPartsStatus> {
   const baseUrl = (opts.appUrl ?? process.env.ADI_APP_URL ?? DEFAULT_APP_URL).replace(/\/+$/, "");
   const toolName = opts.toolName ?? DEFAULT_TOOL_NAME;
   const agentName = opts.agentName ?? DEFAULT_AGENT_NAME;
+  const helperToolName = opts.helperToolName ?? DEFAULT_HELPER_TOOL_NAME;
+  const helperAgentName = opts.helperAgentName ?? DEFAULT_HELPER_AGENT_NAME;
   const fetchImpl = opts.fetchImpl ?? fetch;
   const checkedAt = Date.now();
 
@@ -135,6 +145,10 @@ export async function checkSupportingParts(opts: {
     const matchedAgent = pickAgent(agents, agentName, opts.project);
     const preferredProject = opts.project ?? matchedAgent?.project ?? undefined;
     const matchedTool = pickTool(tools, toolName, preferredProject);
+
+    const matchedHelper = pickAgent(agents, helperAgentName, preferredProject);
+    const helperProject = preferredProject ?? matchedHelper?.project ?? undefined;
+    const matchedHelperTool = pickTool(tools, helperToolName, helperProject);
 
     const tool: SupportingToolStatus = matchedTool
       ? {
@@ -180,8 +194,54 @@ export async function checkSupportingParts(opts: {
           backendsCount: 0,
         };
 
+    const helperTool: SupportingToolStatus = matchedHelperTool
+      ? {
+          name: helperToolName,
+          installed: true,
+          id: matchedHelperTool.id,
+          project: matchedHelperTool.project ?? null,
+          runtime: matchedHelperTool.runtime ?? null,
+        }
+      : {
+          name: helperToolName,
+          installed: false,
+          id: null,
+          project: null,
+          runtime: null,
+        };
+
+    const helperBinTools = matchedHelper?.bin_tools ?? [];
+    const helperHasTool = Boolean(
+      matchedHelper &&
+        ((matchedHelperTool && helperBinTools.includes(matchedHelperTool.id)) ||
+          helperBinTools.includes(helperToolName)),
+    );
+
+    const helper: SupportingAgentStatus = matchedHelper
+      ? {
+          name: helperAgentName,
+          installed: true,
+          id: matchedHelper.name,
+          project: matchedHelper.project ?? null,
+          runnable: Boolean(matchedHelper.runnable),
+          running: Boolean(matchedHelper.running),
+          hasTool: helperHasTool,
+          backendsCount: Array.isArray(matchedHelper.backends) ? matchedHelper.backends.length : 0,
+        }
+      : {
+          name: helperAgentName,
+          installed: false,
+          id: null,
+          project: null,
+          runnable: false,
+          running: false,
+          hasTool: false,
+          backendsCount: 0,
+        };
+
     const installed = tool.installed && agent.installed;
     const ready = installed && agent.hasTool && agent.runnable;
+    const helperReady = helperTool.installed && helper.installed && helper.hasTool && helper.runnable;
 
     return {
       checkedAt,
@@ -190,6 +250,9 @@ export async function checkSupportingParts(opts: {
       ready,
       tool,
       agent,
+      helperReady,
+      helperTool,
+      helper,
     };
   } catch (err) {
     return {
@@ -207,6 +270,24 @@ export async function checkSupportingParts(opts: {
       },
       agent: {
         name: agentName,
+        installed: false,
+        id: null,
+        project: null,
+        runnable: false,
+        running: false,
+        hasTool: false,
+        backendsCount: 0,
+      },
+      helperReady: false,
+      helperTool: {
+        name: helperToolName,
+        installed: false,
+        id: null,
+        project: null,
+        runtime: null,
+      },
+      helper: {
+        name: helperAgentName,
         installed: false,
         id: null,
         project: null,
